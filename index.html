@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.959</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.960</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -6730,7 +6730,23 @@ function gotoMonthTab_(y, mo){
   if(body){ body.scrollTop = 0; body.scrollLeft = 0; }
 }
 
+// ⚡ v1.30.960(山田「カレンダー最近少し重い かくつく」11/30): 描き直し1回で端末のメモ(アラート61KB等)を1,000回以上 JSON.parse していた
+//   (描き直し約290msのうち約170ms)。→ 描き直しの間だけ、同じキーで中身が同じなら1回読んだものを使い回す。
+//   描き直しの外では今までどおり毎回読む(読んだ物を書き換えて保存する流れに影響させない)。中身が変われば読み直す。
+var __lsMemo = null, __lsMemoDepth = 0;
+function __lsJson_(key){
+  const raw = localStorage.getItem(key) || "{}";
+  if(__lsMemo){ const m = __lsMemo.get(key); if(m && m.raw === raw) return m.obj; }
+  const obj = JSON.parse(raw);
+  if(__lsMemo) __lsMemo.set(key, { raw, obj });
+  return obj;
+}
 function render(){
+  __lsMemoDepth++; if(__lsMemoDepth === 1) __lsMemo = new Map();
+  try{ return __renderInner_(); }
+  finally{ if(--__lsMemoDepth === 0) __lsMemo = null; }
+}
+function __renderInner_(){
   try{ if(typeof __maybeLoadOldEvents_==='function') __maybeLoadOldEvents_(); }catch(_){}   // 🗓 v1.30.832 前の月を開いたらその月の予定を取りに行く
   if(typeof bumpTaikyoEpoch_==='function') bumpTaikyoEpoch_();  // 立会仮想イベントのフレームキャッシュを更新(v1.30.46)
   try{ localStorage.setItem(VIEW_STORAGE_KEY, currentView); }catch(_){}  // 📱 ビュー記憶
@@ -8080,7 +8096,7 @@ function tachiaiHintMatchStats_(){
 //   value(JSON) = { overrides:{ [taikyoId]: entry }, updatedAt }
 const TAIKYO_OVERRIDE_KEY = "buildcluster_taikyo_overrides";
 function loadTaikyoOverrides_(){
-  try{ const o = JSON.parse(localStorage.getItem(TAIKYO_OVERRIDE_KEY)||"{}"); return (o && typeof o==='object') ? o : {}; }
+  try{ const o = __lsJson_(TAIKYO_OVERRIDE_KEY); return (o && typeof o==='object') ? o : {}; }
   catch(e){ return {}; }
 }
 // ⚠ v1.30.601: 保存失敗を黙らせない(鈴木iPhone事件=容量いっぱいで書込が静かに失敗→「同期OKなのに直らない」の温床)
@@ -8605,7 +8621,7 @@ async function setPhoneDuty_(date, staff){
 //   value(JSON) = { items:{ [date(YYYY-MM-DD)]: {by(依頼者), kago(籠数), denkyu(bool), at, setBy} }, updatedAt }
 // ===========================================================
 const SANPAI_KEY = "buildcluster_sanpai";
-function loadSanpai_(){ try{ const o=JSON.parse(localStorage.getItem(SANPAI_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadSanpai_(){ try{ const o=__lsJson_(SANPAI_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveSanpai_(map){ try{ localStorage.setItem(SANPAI_KEY, JSON.stringify(map||{})); }catch(e){} }
 function mergeSanpaiMaps_(a,b){ return lwwMergeZombieSafe_(a,b); }   // 🧟 v1.30.600: ゾンビ排除つきLWWに統一
 // 次回(今日以降で最も近い回収日)。過ぎた分は返さない=ヘッダーから自動で消える
@@ -8736,7 +8752,7 @@ async function setTobanDone_(weekKey, done){
 //   'done'=事前完了(もう行かない)・'again'=また行く(メモ付き)・''=取消。value(JSON)={ done:{[key]:entry}, updatedAt }
 // ===========================================================
 const JIZEN_DONE_KEY = "buildcluster_jizen_done";
-function loadJizenDone_(){ try{ const o=JSON.parse(localStorage.getItem(JIZEN_DONE_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadJizenDone_(){ try{ const o=__lsJson_(JIZEN_DONE_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveJizenDone_(map){ try{ localStorage.setItem(JIZEN_DONE_KEY, JSON.stringify(map||{})); }catch(e){} }
 function mergeJizenDoneMaps_(a,b){ return lwwMergeZombieSafe_(a,b); }
 function jizenKeyOfResto_(p){ return String((p && (p.extEstimateId || p.id)) || ''); }
@@ -8792,7 +8808,7 @@ async function setJizenDone_(key, state, note){
 //   value(JSON) = { alerts:{ [id]:{text, author, at} }, updatedAt }  ※text="" で解除
 // ===========================================================
 const ALERTS_KEY = "buildcluster_alerts";
-function loadAlerts_(){ try{ const o=JSON.parse(localStorage.getItem(ALERTS_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadAlerts_(){ try{ const o=__lsJson_(ALERTS_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveAlerts_(map){ try{ localStorage.setItem(ALERTS_KEY, JSON.stringify(map||{})); }catch(e){} }
 function mergeAlertMaps_(a,b){ return lwwMergeZombieSafe_(a,b); }   // 🧟 v1.30.600: ゾンビ排除つきLWWに統一
 function getAlert_(id){ const e=loadAlerts_()[id]; return (e && e.text) ? e : null; }
@@ -8958,7 +8974,7 @@ function __wireAlertSec_(sec){
 //   value(JSON) = { notes:{ [evId]:{text, by, at} }, updatedAt }
 // ===========================================================
 const TIME_NOTES_KEY = "buildcluster_time_notes";
-function loadTimeNotes_(){ try{ const o=JSON.parse(localStorage.getItem(TIME_NOTES_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadTimeNotes_(){ try{ const o=__lsJson_(TIME_NOTES_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveTimeNotes_(map){ try{ localStorage.setItem(TIME_NOTES_KEY, JSON.stringify(map||{})); }catch(e){} }
 function timeNoteGet_(id){ const e=loadTimeNotes_()[id]; return (e && e.text) ? e : null; }
 async function fetchTimeNotes_(opts={}){
@@ -9002,7 +9018,7 @@ async function setTimeNote_(id, text){
 //   value(JSON) = { skips:{ [key]:{skip,at,by} }, updatedAt }   key= sid:台帳NO or t:正規化物件名
 // ===========================================================
 const SKIP_VISIT_KEY = "buildcluster_skip_visit";
-function loadSkipVisit_(){ try{ const o=JSON.parse(localStorage.getItem(SKIP_VISIT_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadSkipVisit_(){ try{ const o=__lsJson_(SKIP_VISIT_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveSkipVisit_(map){ try{ localStorage.setItem(SKIP_VISIT_KEY, JSON.stringify(map||{})); }catch(e){} }
 function mergeSkipVisitMaps_(a,b){ return lwwMergeZombieSafe_(a,b); }   // 🧟 v1.30.600: ゾンビ排除つきLWWに統一
 function jizenSkipKey_(ev){ if(!ev) return ""; if(ev._jizenSourceId) return "sid:"+ev._jizenSourceId; const t=String(ev.title||"").replace(/^事前\s*/,"").replace(/\s*[(（]\d+日目[)）]\s*$/,"").normalize("NFKC").replace(/\s|　/g,""); return t?("t:"+t):""; }
@@ -9050,7 +9066,7 @@ async function setSkipVisit_(ev, skip){
 //   value(JSON) = { dones:{ [evId]:{done,by,at} }, updatedAt }
 // ===========================================================
 const EVENT_DONE_KEY = "buildcluster_event_done";
-function loadEventDone_(){ try{ const o=JSON.parse(localStorage.getItem(EVENT_DONE_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadEventDone_(){ try{ const o=__lsJson_(EVENT_DONE_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveEventDone_(map){ try{ localStorage.setItem(EVENT_DONE_KEY, JSON.stringify(map||{})); }catch(e){} }
 function mergeEventDoneMaps_(a,b){ return lwwMergeZombieSafe_(a,b); }   // 🧟 v1.30.600: ゾンビ排除つきLWWに統一
 function isEventDone_(id){ const e=loadEventDone_()[id]; return !!(e && e.done); }
@@ -9105,7 +9121,7 @@ function isDoneEligibleEvent_(ev){
 //   value(JSON) = { dones:{ [ckId]:{done,by,at} }, updatedAt }
 // ===========================================================
 const CHECK_SEISOU_KEY = "buildcluster_check_seisou";
-function loadCheckSeisou_(){ try{ const o=JSON.parse(localStorage.getItem(CHECK_SEISOU_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadCheckSeisou_(){ try{ const o=__lsJson_(CHECK_SEISOU_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveCheckSeisou_(map){ try{ localStorage.setItem(CHECK_SEISOU_KEY, JSON.stringify(map||{})); }catch(e){} }
 function isCheckSeisouDone_(id){ const e=loadCheckSeisou_()[id]; return !!(e && e.done); }
 async function fetchCheckSeisou_(opts={}){
@@ -9281,7 +9297,7 @@ async function setRepairPosMin_(id, min){
 //   ⚠DBの許可リストに 'check_order' を足した(migration 054)。足さないとDB直結で弾かれGASに落ちる。
 // ===========================================================
 const CHECK_ORDER_KEY = "buildcluster_check_order";
-function loadCheckOrder_(){ try{ const o=JSON.parse(localStorage.getItem(CHECK_ORDER_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadCheckOrder_(){ try{ const o=__lsJson_(CHECK_ORDER_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveCheckOrder_(map){ try{ localStorage.setItem(CHECK_ORDER_KEY, JSON.stringify(map||{})); }catch(e){} }
 function checkOrderIds_(colKey){ const e=loadCheckOrder_()[colKey]; return (e && Array.isArray(e.ids)) ? e.ids : null; }
 // 並びを当てる。載っていない分は末尾に元の順で(安定ソート)
@@ -9621,7 +9637,7 @@ async function mutateTaikyoCommentsRemote_(taikyoId, mutator){
 //   value(JSON) = { comments:{ [leaveId]:[{id,author,text,at}] }, updatedAt }
 // ===========================================================
 const LEAVE_COMMENTS_KEY = "buildcluster_leave_comments";
-function loadLeaveCommentsMap_(){ try{ const o=JSON.parse(localStorage.getItem(LEAVE_COMMENTS_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadLeaveCommentsMap_(){ try{ const o=__lsJson_(LEAVE_COMMENTS_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveLeaveCommentsMap_(map){ try{ localStorage.setItem(LEAVE_COMMENTS_KEY, JSON.stringify(map||{})); }catch(e){} }
 function leaveComments_(leaveId){ const a=loadLeaveCommentsMap_()[leaveId]; return Array.isArray(a)?a:[]; }
 async function fetchLeaveComments_(opts={}){
@@ -9738,7 +9754,7 @@ let __refreshOpenTaikyoCommentUI_ = null;
 //   value = JSON { reminders:{ [rkey]:{on,by,at} }, updatedAt }。rkey=予定'ev:<id>' / 事務タスク'tk:<id>::<taskKey>'。
 //   ev.reminder / ev.taskReminders は applyRemindersToState_ で常にこのmapから復元(=同期でイベントが差し替わっても消えない)。
 const REMINDERS_CACHE_KEY = "buildcluster_reminders_cache";
-function loadRemindersMap_(){ try{ const o=JSON.parse(localStorage.getItem(REMINDERS_CACHE_KEY)||"{}"); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function loadRemindersMap_(){ try{ const o=__lsJson_(REMINDERS_CACHE_KEY); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
 function saveRemindersMap_(m){ try{ localStorage.setItem(REMINDERS_CACHE_KEY, JSON.stringify(m||{})); }catch(e){} }
 function evReminderKey_(evId){ return 'ev:'+evId; }
 function tkReminderKey_(evId, taskKey){ return 'tk:'+evId+'::'+taskKey; }
