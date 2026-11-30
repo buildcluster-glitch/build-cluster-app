@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.960</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.961</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -9545,9 +9545,20 @@ function evDeletionTrusted_(ev, dAt){
   if(typeof isJimuTaskBox_==='function' && isJimuTaskBox_(ev)) return true;  // タスクの箱は従来どおり
   return false;                                                        // 事務のただの予定 × 印なし = 旧版の巻き添え
 }
+// ⚡ v1.30.961: 削除の印(tombstone)を読むだけの入口。中身が同じ間は1回読んだものを使う。
+//   同期のたびに予定1件ごと(約1,300回)に JSON.parse していて、毎回0.27秒画面が止まっていた。
+//   ここで返す物は書き換えない(書き換える流れは今までどおり loadEventDeletions_ を使う)。
+var __evDelCache = { raw: null, obj: {} };
+function __eventDeletionsRO_(){
+  let raw = null; try{ raw = localStorage.getItem(EVENT_DELETIONS_KEY) || "{}"; }catch(_){ return {}; }
+  if(raw === __evDelCache.raw) return __evDelCache.obj;
+  let o = {}; try{ o = JSON.parse(raw); if(!o || typeof o!=='object') o = {}; }catch(_){ o = {}; }
+  __evDelCache = { raw, obj: o };
+  return o;
+}
 function isEventTombstoned_(ev){
   if(!ev || !ev.id) return false;
-  const dAt = loadEventDeletions_()[ev.id];
+  const dAt = __eventDeletionsRO_()[ev.id];
   if(!dAt) return false;
   if(!evDeletionTrusted_(ev, dAt)) return false;
   const u = String(ev.updatedAt||'');
@@ -26214,6 +26225,21 @@ function afterOpenSync_(fn, capMs){
   })();
 }
 
+// ⚡ v1.30.961(山田「残りの重い所もなおして」11/30): 同期は約15秒ごとに来て、毎回描き直していた(1回0.1秒+配置の計算)。
+//   予定などの中身(state)と端末のメモ(localStorage・毎回変わる「最後に同期した時刻」と state の保存そのものは除く)が
+//   同期の前後で同じなら描き直さない。念のため2分に1回は描き直す。比べる作業は1回10〜20ms。
+var __syncRenderAt = 0;
+function __syncSig_(){
+  try{
+    let s = JSON.stringify(state);
+    for(let i=0;i<localStorage.length;i++){
+      const k = localStorage.key(i);
+      if(k === STORAGE_KEY || k === CLOUD_SYNC_KEY) continue;
+      s += '\u0001' + k + '\u0002' + localStorage.getItem(k);
+    }
+    return s;
+  }catch(_){ return null; }
+}
 async function runCloudOpenSync(opts={}){
   if(!cloudSync.url || (!cloudSync.autoSync && !opts.manual)) return;  // manual=☁ボタンからはautoSync OFFでも実行
   if(cloudSyncInFlight) return;
@@ -26223,6 +26249,7 @@ async function runCloudOpenSync(opts={}){
   //   cloudSyncInFlight が立ちっぱなし→アイコン回り続け・以後の同期も停止。25秒でabort＋打ち切りして必ず finally に到達させる。
   const __ac = (typeof AbortController!=='undefined') ? new AbortController() : null;
   let __to = null;
+  const __sigA = __syncSig_();   // ⚡ v1.30.961 同期の前後で何も変わっていなければ描き直さない
   try{
     await Promise.race([
       (async()=>{
@@ -26237,7 +26264,8 @@ async function runCloudOpenSync(opts={}){
       //    「他端末の予定が一生届かない」状態だった。サーバー側のlogs掃除までの保険として余裕を持たせる。
       new Promise((_,rej)=>{ __to = setTimeout(()=>{ try{ __ac && __ac.abort(); }catch(_){} rej(new Error('sync timeout(60s)')); }, 60000); })
     ]);
-    render();
+    { const __sigB = __syncSig_();
+      if(!__sigA || !__sigB || __sigA !== __sigB || (Date.now() - __syncRenderAt) > 120000){ render(); __syncRenderAt = Date.now(); } }
     setCloudSyncIcon('ok');
     __syncFailed = false;
     __openSyncRetryN = 0;   // 🔁 成功したらリトライ回数をリセット(v1.30.536)
@@ -31981,16 +32009,26 @@ function renderRestoRemarks_(p){
 //   ⚠データの形は変えない(キー=予定id/ck.id のまま)。既存のアラートは消えない
 function alertKeyResolve_(ownKey, name, room){ return ownKey; }
 const __alertNorm_ = s => String(s||"").normalize("NFKC").replace(/\s|　/g,"");
+// ⚡ v1.30.961: 事前の予定と正規化した名前の一覧。描き直しの間は1回だけ作る(最確カード60枚×全予定の走査をやめる)
+function __jizenList_(){
+  const evs = state.events || [];
+  if(__lsMemo){ const m = __lsMemo.get('__jizenList'); if(m && m.src === evs && m.n === evs.length) return m.list; }
+  const list = [];
+  for(const ev of evs){
+    if(!ev || !(typeof isJizenEvent_==='function' && isJizenEvent_(ev))) continue;
+    list.push({ ev, nm: __alertNorm_(ev._bukken||""), rm: __alertNorm_(ev._room||""), title: __alertNorm_(String(ev.title||"").split(/\r?\n/)[0]) });
+  }
+  if(__lsMemo) __lsMemo.set('__jizenList', { src: evs, n: evs.length, list });
+  return list;
+}
 // 物件名+号室に当たる事前の予定(アラートがある方を優先・無ければ日付が新しい方)。無ければ null
 function jizenEventFor_(name, room){
   const nm = __alertNorm_(name), rm = __alertNorm_(room);
   if(!nm) return null;
   const amap = (typeof loadAlerts_==='function') ? loadAlerts_() : {};
   const hits = [];
-  for(const ev of (state.events||[])){
-    if(!ev || !(typeof isJizenEvent_==='function' && isJizenEvent_(ev))) continue;
-    const evNm = __alertNorm_(ev._bukken||""), evRm = __alertNorm_(ev._room||"");
-    const title = __alertNorm_(String(ev.title||"").split(/\r?\n/)[0]);
+  for(const j of __jizenList_()){
+    const ev = j.ev, evNm = j.nm, evRm = j.rm, title = j.title;
     if((evNm && evNm===nm && (!rm || evRm===rm)) || (title.indexOf(nm)>=0 && (!rm || title.indexOf(rm)>=0))) hits.push(ev);
   }
   if(!hits.length) return null;
