@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.961</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.962</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -15248,8 +15248,12 @@ function dedupeJizenEvents_(){
     if(!groups.has(key)) groups.set(key, []);
     groups.get(key).push(e);
   });
+  // 📅 v1.30.962: 同じ部屋でも日付が45日より離れた事前は別の工事=まとめない(7/13と11/7の花京院足利ビル305が
+  //   1つにまとめられ、消せない端末で消す→断られる→また消す を数秒おきにくり返していた・12/3)。
+  __jzSplitByDate_(groups);
   // 各グループ 1件に集約。残す=①担当割当済 ②updatedAt新しい ③id(決定的)。sidはkeepへ移植。
   const removeIds = new Set();
+  const hidden = [];
   groups.forEach(list=>{
     if(list.length <= 1) return;
     list.sort((a,b)=>{
@@ -15280,15 +15284,51 @@ function dedupeJizenEvents_(){
         });
       }
       removeIds.add(e.id);
+      // 🛡 v1.30.962: 自分では消せない予定(現場の役×ほかの人が作った)はDBへ消しに行かず、この端末の画面で隠すだけ。
+      //   消しに行くと forbidden→削除の印を外す→次の同期でまた消す の往復になり、消した予定の一覧を
+      //   1日660回丸ごと書いていた(12/3 見積セッションの申し送り)。
+      if(!__jzCanDelete_(e)){ hidden.push(e.id); return; }
       if(typeof cloudQueueEventChange === 'function') cloudQueueEventChange(e, 'delete');
     });
     if(mergedC){ keep.comments.sort((a,b)=>String(a.at||'').localeCompare(String(b.at||''))); keep.updatedAt=new Date().toISOString(); if(typeof cloudQueueEventChange==='function'){ try{ cloudQueueEventChange(keep,'upsert'); }catch(_){} } }
   });
   if(removeIds.size){
     state.events = evs.filter(e=> !removeIds.has(e.id));
-    console.warn(`[jizen_schedule] 重複統合 ${removeIds.size}件削除(タイトル基準)`);
+    console.warn(`[jizen_schedule] 重複統合 ${removeIds.size}件削除(タイトル基準)` + (hidden.length ? `・うち${hidden.length}件は消せないので隠すだけ` : ''));
   }
-  return removeIds.size;
+  // 隠すだけの分は同期のたびに戻ってくる→初めて隠した時だけ数える(毎回の描き直しを避ける)
+  const newHidden = hidden.filter(id=> !__jzHiddenIds.has(id));
+  hidden.forEach(id=> __jzHiddenIds.add(id));
+  return removeIds.size - hidden.length + newHidden.length;
+}
+var __jzHiddenIds = new Set();
+// 日付が近い(45日以内)ものだけを同じ組にする。日付順に並べて、前の予定から45日以内なら同じ組。
+function __jzSplitByDate_(groups){
+  const GAP = 45*86400000;
+  [...groups.keys()].forEach(key=>{
+    const list = groups.get(key);
+    if(!list || list.length <= 1) return;
+    const t = e=>{ const d = (typeof parseDate==='function') ? parseDate(e.date) : new Date(e.date); return isNaN(d) ? NaN : +d; };
+    const sorted = list.slice().sort((a,b)=>{ const x=t(a), y=t(b); if(isNaN(x)&&isNaN(y)) return 0; if(isNaN(x)) return 1; if(isNaN(y)) return -1; return x-y; });
+    const parts = []; let cur = [], last = NaN;
+    sorted.forEach(e=>{
+      const d = t(e);
+      if(cur.length && !isNaN(d) && !isNaN(last) && d - last > GAP){ parts.push(cur); cur = []; }
+      cur.push(e); if(!isNaN(d)) last = d;
+    });
+    if(cur.length) parts.push(cur);
+    if(parts.length <= 1) return;
+    groups.delete(key);
+    parts.forEach((p,i)=> groups.set(key + '#' + i, p));
+  });
+}
+// この端末のログインでDBから消せる予定か(DB cal_delete_event と同じ考え方: 現場の役は自分の予定だけ)
+function __jzCanDelete_(e){
+  let s = null; try{ s = (typeof sbSession_==='function') ? sbSession_() : null; }catch(_){}
+  if(!s || s.role !== 'genba') return true;   // 管理・事務、または未ログイン(旧経路)は今までどおり
+  const strip = v=> String(v||'').replace(/[ 　]/g,'');
+  const me = strip(typeof getMyself==='function' ? getMyself() : '');
+  return !!me && strip(e && e.createdBy) === me;
 }
 
 // 再生成(baseline)事前イベントの updatedAt。ユーザー編集(=実時刻now)より必ず古く、かつ全端末で同値になる安定値を返す。
@@ -15325,7 +15365,12 @@ function applyJizenRecords_(records){
     const existing = (state.events||[]).find(e=>{
       if(e._jizenSourceId === r.id) return true;
       if(!isJizenEvent_(e)) return false;
-      if(normJizenTitle_(e.title) === __titleNorm) return true;
+      if(normJizenTitle_(e.title) === __titleNorm){
+        // v1.30.962: 同じ部屋でも45日より離れた日の事前は別の工事(まとめる処理と同じ考え方)
+        const ed0 = parseDate(e.date);
+        if(isNaN(__rDate) || isNaN(ed0)) return true;
+        return Math.abs(ed0 - __rDate) <= 45*86400000;
+      }
       if(__matchKey && jizenMatchKey_(e.title) === __matchKey){
         const ed = parseDate(e.date);
         if(isNaN(__rDate) || isNaN(ed)) return true;
