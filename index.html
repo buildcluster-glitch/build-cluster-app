@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.964</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.965</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -16996,6 +16996,7 @@ function extractRestorations(properties, existing){
   const exById = new Map();
   (existing||[]).forEach(p=>exById.set(p.id, p));
   const out = [];
+  const __jzIdSet = (()=>{ try{ const c=(typeof loadCachedJizen_==='function')?loadCachedJizen_():null; return new Set(((c&&c.records)||[]).map(r=>r&&String(r.id||'')).filter(Boolean)); }catch(_){ return new Set(); } })();   // v1.30.965
   (properties||[]).forEach(p=>{
     const koji = String(p.kojiName||"").trim();
     // 🏠 v1.30.439(山田「修繕でも原状回復性質があるやつは1クリックで進捗ダイアログ」):
@@ -17007,7 +17008,10 @@ function extractRestorations(properties, existing){
     // 🪶 v1.30.535: light応答(完了案件)はtasksが省かれて来るのでtasksCount(サーバーが残す件数)で判定。
     //   これが無いと完了済みの「工程持ち修繕」がフル同期のたびに一覧から消えてしまう。
     const __tcount = Array.isArray(p.tasks) ? p.tasks.length : (p._light ? (p.tasksCount || 0) : 0);
-    const isRepairResto = !isRealResto && __tcount >= REPAIR_RESTO_MIN_TASKS;
+    // 🩹 v1.30.965(まどか🐞「コンフォート上杉902 の事前を押すと発注書になる」12/5): 工程2件の修繕でも、
+    //   **事前補修(jizen_schedule)に載っている案件**は事前の進捗を付けるので進捗ダイアログの対象にする(603/703/903は3件で出ていた)。
+    const __inJizen = (()=>{ const k=String(p.estimateId||p.no||''); return !!(k && __jzIdSet.has(k)); })();
+    const isRepairResto = !isRealResto && (__tcount >= REPAIR_RESTO_MIN_TASKS || __inJizen);
     if(!isRealResto && !isRepairResto) return;
     const id = "resto-" + (p.driveFileId || p.estimateId || p.no || (p.name+"|"+(p.room||"")));
     const prev = exById.get(id);
@@ -28072,7 +28076,17 @@ async function fetchLedgerFromDb_({since='', maxMonths=3, signal}={}){
   //   2025年4月の見積が2026年10月に発注=month は古いまま正しい(山田「このままでいい」)。
   //   ⚠orderDate は「5/8」のような形が混ざっていて文字列で比べられないので使わない。
   //   ⚠差分の全id(light)も同じ条件で取る=消えた案件の検出(allIds)から漏れない。
-  const monthQ = `or=(month.in.(${months.map(m=>'"'+m+'"').join(',')}),projection->>finalCheckDateIso.gte.${months[months.length-1]}-01,projection->>responseDateIso.gte.${months[months.length-1]}-01,projection->>hatchuConfirmedAt.gte.${months[months.length-1]}-01)`;
+  // 🩹 v1.30.965(まどか🐞「泉ハイツ202 の事前を押すと発注書になる・原状回復にも無い」12/5):
+  //   6月の見積→7月の箱→12月に発注確定。台帳の hatchuConfirmedAt が空・最終確認日も年を読み違えた 2026-01-12 で、上の3条件のどれにも当たらず窓の外だった。
+  //   ⇒ **事前補修(jizen_schedule)に載っている案件は、月に関係なく読む**(見積アプリで「事前補修をカレンダーに」✅=いま動いている案件)。
+  const __jzIds = (()=>{ try{
+      const c = (typeof loadCachedJizen_==='function') ? loadCachedJizen_() : null;
+      const from = `${months[months.length-1]}-01`;
+      return [...new Set(((c && c.records) || [])
+        .filter(r=>r && /^[A-Za-z0-9_-]{6,64}$/.test(String(r.id||'')) && (String(r.date||'') >= from || String(r.confirmedAt||'') >= from))
+        .map(r=>String(r.id)))].slice(0, 300);
+    }catch(_){ return []; } })();
+  const monthQ = `or=(month.in.(${months.map(m=>'"'+m+'"').join(',')}),projection->>finalCheckDateIso.gte.${months[months.length-1]}-01,projection->>responseDateIso.gte.${months[months.length-1]}-01,projection->>hatchuConfirmedAt.gte.${months[months.length-1]}-01${__jzIds.length ? `,id.in.(${__jzIds.join(',')})` : ''})`;
   const hdr = tok => ({ 'apikey': SB_AUTH.key, 'Authorization': 'Bearer '+tok, 'Prefer': 'count=exact', 'Accept': 'application/json' });
   async function getAll(select, extra){
     const base = `${SB_AUTH.url}/rest/v1/${LEDGER_DB_VIEW}?select=${select}&${monthQ}${extra||''}&order=id.asc`;
