@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.962</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.963</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -8642,6 +8642,11 @@ function sanpaiForDate_(d){
   if(!d || !SANPAI_DATE_KEY.test(d)) return null;
   const e = loadSanpai_()[d];
   return (e && !e.deleted) ? Object.assign({date:d}, e) : null;
+}
+// これからの回収(今日以降・日付順)。v1.30.963(最上「ゴミ籠回収の予定を複数個作成できるように」)
+function sanpaiUpcoming_(){
+  const map=loadSanpai_(); const today=(typeof fmtDate==='function')?fmtDate(new Date()):new Date().toISOString().slice(0,10);
+  return Object.keys(map).filter(d=>SANPAI_DATE_KEY.test(d) && map[d] && !map[d].deleted && d>=today).sort().map(d=>Object.assign({date:d}, map[d]));
 }
 // 履歴(新しい順・既定5件)
 function sanpaiHistory_(n){
@@ -18798,6 +18803,8 @@ function renderHeaderDuty_(){
       const ds = (d && !isNaN(d)) ? `${d.getMonth()+1}/${d.getDate()}(${DOW_JA[d.getDay()]})` : nx.date;
       const __sl = (typeof sanpaiSlotLabel_==='function') ? sanpaiSlotLabel_(nx.slot) : '';   // 🕐 v1.30.651
       label = `🗑産廃回収 ${ds}<span class="sp-slot">${__sl}</span>${nx.plan?'<span class="sp-plan">予定</span>':''}${nx.kago?`<span class="sp-kago">籠${nx.kago}台</span>`:''}${nx.denkyu?' 💡':''}`;
+      const __more = (typeof sanpaiUpcoming_==='function') ? sanpaiUpcoming_().length - 1 : 0;   // v1.30.963
+      if(__more > 0) label += `<span class="sp-kago">ほか${__more}件</span>`;
       tip = `次回の産廃回収\n回収日: ${nx.date} ${__sl}${nx.plan?'(予定=まだ未確定)':'(確定)'}\n依頼者: ${nx.by||'(未設定)'}\n籠数: ${nx.kago?nx.kago+'台':'-'}${nx.denkyu?'\n💡 電球回収あり':''}${(typeof sanpaiRecTip_==='function')?sanpaiRecTip_(nx):''}\n\nクリックで編集`;
       cls = '';
     }else{
@@ -18832,17 +18839,29 @@ function openSanpaiPop_(anchorEl, dateHint){
   const disp = (typeof getStaffDisplayName==='function') ? getStaffDisplayName : (x=>x);
   const me = (typeof getMyself==='function') ? getMyself() : "";
   // 編集中の状態(既存があればそれを、無ければ新規=依頼者は自分・籠数1・時間帯は不明)
-  let st = { date: nx ? nx.date : (dateHint||""), by: nx ? (nx.by||"") : (me||""), kago: nx ? (nx.kago||1) : 1,
-             denkyu: nx ? !!nx.denkyu : false, slot: nx ? (nx.slot||"") : "", plan: nx ? !!nx.plan : false };
-  const origDate = nx ? nx.date : "";
+  let st, origDate;
+  const load_ = (rec, d0)=>{
+    st = { date: rec ? rec.date : (d0||""), by: rec ? (rec.by||"") : (me||""), kago: rec ? (rec.kago||1) : 1,
+           denkyu: rec ? !!rec.denkyu : false, slot: rec ? (rec.slot||"") : "", plan: rec ? !!rec.plan : false };
+    origDate = rec ? rec.date : "";
+  };
+  load_(nx, dateHint);
   const pop = document.createElement('div');
   pop.className = 'quick-pop sanpai-pop';
   const hist = (typeof sanpaiHistory_==='function') ? sanpaiHistory_(5) : [];
   const draw = ()=>{
     pop.innerHTML = `
       <div class="qp-title">🗑 産廃回収の登録 <span style="font-size:11px;color:#64748b;font-weight:400">当番の「ゴミ籠交換手配」</span></div>
+      ${(()=>{ const up=(typeof sanpaiUpcoming_==='function')?sanpaiUpcoming_():[];
+        if(!up.length && !origDate) return '';
+        const md=x=>{ const d=parseDate(x); return (d&&!isNaN(d))?`${d.getMonth()+1}/${d.getDate()}(${DOW_JA[d.getDay()]})`:x; };
+        return `<div class="qp-sec"><div class="qp-label">📋 これからの回収 <span style="font-weight:400;color:#94a3b8;font-size:10px">(押すとその日を編集)</span></div>
+          <div class="sanpai-pick" id="sp-up">
+            ${up.map(u=>`<button data-d="${escapeHtml(u.date)}" class="${u.date===origDate?'on':''}">${md(u.date)} 籠${u.kago||1}${u.plan?' 予定':''}</button>`).join('')}
+            <button id="sp-new" class="${!origDate?'on':''}" style="${!origDate?'':'border-style:dashed'}">＋ 別の日を追加</button>
+          </div></div>`; })()}
       <div class="qp-sec">
-        <div class="qp-label">📅 回収日</div>
+        <div class="qp-label">📅 回収日${origDate?'':' <span style="font-weight:400;color:#16a34a;font-size:10px">(新しく追加)</span>'}</div>
         <input type="date" id="sp-date" value="${escapeHtml(st.date)}" style="width:100%;box-sizing:border-box;padding:5px 6px;font-size:12px;border:1px solid var(--border-strong);border-radius:6px">
       </div>
       <div class="qp-sec">
@@ -18885,6 +18904,8 @@ function openSanpaiPop_(anchorEl, dateHint){
         <button class="qp-close" id="sp-save" style="background:#0f172a;color:#fff">✓ 保存</button>
       </div>`;
     pop.querySelector('#sp-date').onchange = (e)=>{ st.date = e.target.value; };
+    pop.querySelectorAll('#sp-up button[data-d]').forEach(b=>{ b.onclick=()=>{ load_(sanpaiForDate_(b.dataset.d), b.dataset.d); draw(); }; });
+    { const nb = pop.querySelector('#sp-new'); if(nb) nb.onclick=()=>{ load_(null, ''); draw(); }; }
     pop.querySelectorAll('#sp-slot button').forEach(b=>{ b.onclick=()=>{ st.slot = b.dataset.sl; draw(); }; });
     pop.querySelectorAll('#sp-plan button').forEach(b=>{ b.onclick=()=>{ st.plan = b.dataset.pl==='1'; draw(); }; });
     pop.querySelectorAll('#sp-by button').forEach(b=>{ b.onclick=()=>{ st.by = (st.by===b.dataset.s) ? "" : b.dataset.s; draw(); }; });
@@ -18902,6 +18923,8 @@ function openSanpaiPop_(anchorEl, dateHint){
       const dv = pop.querySelector('#sp-date').value || st.date;
       if(!dv){ alert('回収日を選んでください'); return; }
       if(!st.by){ alert('依頼者を選んでください'); return; }
+      if(dv !== origDate && typeof sanpaiForDate_==='function' && sanpaiForDate_(dv)
+         && !confirm(`${dv} にはもう産廃回収の登録があります。\nこの内容で上書きしますか？`)) return;   // v1.30.963
       const btn = pop.querySelector('#sp-save'); btn.disabled = true; btn.textContent = '保存中…';
       try{
         // 日付を変更した場合は旧レコードを削除(同じ予定が2件残らないように)
