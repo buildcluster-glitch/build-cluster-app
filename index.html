@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.963</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.964</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -26024,15 +26024,28 @@ function renderYearStats(year){
   // 月ごとの行
   const totals = {}; // {staff: {category: sum}}
   YS_STAFF.forEach(s=>{ totals[s]={}; CATS.forEach(c=>{totals[s][c.key]=0;}); });
+  // ⚖ v1.30.964(山田「みんないっしょじゃないとおかしい・どこが多かったか本人に分かりやすく」):
+  //   終わった月だけ、所定休日を基準(休日N)と比べて、多い月は赤で「+1」、少ない月は青で「−1」を出す。今月と先の月は比べない(まだ入れている途中)。
+  const __now = new Date(), __curY = __now.getFullYear(), __curM = __now.getMonth()+1;
+  const __monthDone = m => (year < __curY) || (year === __curY && m < __curM);
+  const __diffs = {}; YS_STAFF.forEach(s=>{ __diffs[s]=[]; });
+  let __refDone = 0;
 
   months.forEach(m=>{
     // 会社設定休日(参照値)
     const refHoliday = companyHolidaysFor_(year)[m] || 0;   // 📅 v1.30.842 年ごと
+    if(__monthDone(m)) __refDone += refHoliday;
     html += `<tr><td class="ys-month-label">${m}月<br><span style="font-size:9px;color:var(--muted);font-weight:400">休日${refHoliday}</span></td>`;
     YS_STAFF.forEach(s=>{
       CATS.forEach(c=>{
         const v = countLeaveDays(s, year, m, c.key);
         totals[s][c.key] += v;
+        if(c.key === '会社休日' && __monthDone(m) && v !== refHoliday){
+          const d = v - refHoliday; __diffs[s].push({m, d});
+          const over = d > 0;
+          html += `<td style="background:${over?'#fee2e2':'#dbeafe'};color:${over?'#b91c1c':'#1d4ed8'};font-weight:700" title="${m}月の所定休日 ${v}日(基準${refHoliday}日)より${over?'多い':'少ない'}">${v}<span style="font-size:9px"> ${over?'+':'−'}${Math.abs(d)}</span></td>`;
+          return;
+        }
         const bg = c.color && v>0 ? `style="background:${c.color}"` : '';
         html += `<td class="${v===0?'ys-zero':''}" ${bg}>${v||""}</td>`;
       });
@@ -26082,6 +26095,18 @@ function renderYearStats(year){
   html += `</tr>`;
 
   html += `</tbody></table>`;
+  // ⚖ v1.30.964: 基準と違う月のまとめ(本人が見て「どの月が多い/少ない」がすぐ分かるように)
+  {
+    const lines = YS_STAFF.filter(s=>__diffs[s].length).map(s=>{
+      const sum = __diffs[s].reduce((a,x)=>a+x.d,0);
+      const parts = __diffs[s].map(x=>`${x.m}月 ${x.d>0?'+':'−'}${Math.abs(x.d)}`).join('・');
+      return `<div style="margin:2px 0"><b>${escapeHtml(s)}</b>: ${parts}　<span style="color:${sum>0?'#b91c1c':sum<0?'#1d4ed8':'#475569'};font-weight:700">(差し引き ${sum>0?'+':sum<0?'−':'±'}${Math.abs(sum)}日)</span></div>`;
+    });
+    html += `<div style="margin-top:10px;padding:8px 10px;border-radius:6px;font-size:12px;background:${lines.length?'#fff7ed':'#f0fdf4'};border:1px solid ${lines.length?'#fdba74':'#86efac'}">
+      <div style="font-weight:700;margin-bottom:4px">⚖ 所定休日の基準との違い <span style="font-weight:400;color:#64748b;font-size:11px">(終わった月だけ・基準は月の「休日N」・赤=多い/青=少ない)</span></div>
+      ${lines.length ? lines.join('') : '<div>全員、基準どおりです</div>'}
+    </div>`;
+  }
   const refTotal = Object.values(companyHolidaysFor_(year)).reduce((a,b)=>a+b,0);
   // 会社休日マスタ管理セクション
   const periods = (state.companyPeriods||[]).filter(p=>p.start.startsWith(year+"-")||p.end.startsWith(year+"-")).sort((a,b)=>a.start.localeCompare(b.start));
