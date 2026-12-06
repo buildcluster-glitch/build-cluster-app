@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.966</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.967</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -28080,6 +28080,9 @@ async function fetchLedgerFromDb_({since='', maxMonths=3, signal}={}){
   // 🩹 v1.30.965(まどか🐞「泉ハイツ202 の事前を押すと発注書になる・原状回復にも無い」12/5):
   //   6月の見積→7月の箱→12月に発注確定。台帳の hatchuConfirmedAt が空・最終確認日も年を読み違えた 2026-01-12 で、上の3条件のどれにも当たらず窓の外だった。
   //   ⇒ **事前補修(jizen_schedule)に載っている案件は、月に関係なく読む**(見積アプリで「事前補修をカレンダーに」✅=いま動いている案件)。
+  // 🩹 v1.30.967(山田「966だけど泉ハイツ まだ事前でてない WIN版だと・Macは出てる」12/7):
+  //   上の事前の控え(jizen_schedule の手元の写し)が古い端末では id が足されず、端末によって出たり出なかったりした。
+  //   ⇒ **受注で、窓の始まり以降に台帳が動いた案件**も読む(端末の控えに頼らない)。12/7時点で増えるのは泉ハイツ202の1件だけ。
   const __jzIds = (()=>{ try{
       const c = (typeof loadCachedJizen_==='function') ? loadCachedJizen_() : null;
       const from = `${months[months.length-1]}-01`;
@@ -28087,7 +28090,7 @@ async function fetchLedgerFromDb_({since='', maxMonths=3, signal}={}){
         .filter(r=>r && /^[A-Za-z0-9_-]{6,64}$/.test(String(r.id||'')) && (String(r.date||'') >= from || String(r.confirmedAt||'') >= from))
         .map(r=>String(r.id)))].slice(0, 300);
     }catch(_){ return []; } })();
-  const monthQ = `or=(month.in.(${months.map(m=>'"'+m+'"').join(',')}),projection->>finalCheckDateIso.gte.${months[months.length-1]}-01,projection->>responseDateIso.gte.${months[months.length-1]}-01,projection->>hatchuConfirmedAt.gte.${months[months.length-1]}-01${__jzIds.length ? `,id.in.(${__jzIds.join(',')})` : ''})`;
+  const monthQ = `or=(month.in.(${months.map(m=>'"'+m+'"').join(',')}),projection->>finalCheckDateIso.gte.${months[months.length-1]}-01,projection->>responseDateIso.gte.${months[months.length-1]}-01,projection->>hatchuConfirmedAt.gte.${months[months.length-1]}-01,and(projection->>status.like.${encodeURIComponent('受注*')},updated_at.gte.${months[months.length-1]}-01)${__jzIds.length ? `,id.in.(${__jzIds.join(',')})` : ''})`;
   const hdr = tok => ({ 'apikey': SB_AUTH.key, 'Authorization': 'Bearer '+tok, 'Prefer': 'count=exact', 'Accept': 'application/json' });
   async function getAll(select, extra){
     const base = `${SB_AUTH.url}/rest/v1/${LEDGER_DB_VIEW}?select=${select}&${monthQ}${extra||''}&order=id.asc`;
