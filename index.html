@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.967</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.968</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -16997,7 +16997,7 @@ function extractRestorations(properties, existing){
   const exById = new Map();
   (existing||[]).forEach(p=>exById.set(p.id, p));
   const out = [];
-  const __jzIdSet = (()=>{ try{ const c=(typeof loadCachedJizen_==='function')?loadCachedJizen_():null; return new Set(((c&&c.records)||[]).map(r=>r&&String(r.id||'')).filter(Boolean)); }catch(_){ return new Set(); } })();   // v1.30.965
+  const __jzIdSet = (()=>{ try{ const c=(typeof loadCachedJizen_==='function')?loadCachedJizen_():null; return new Set(((c&&c.records)||[]).concat(window.__jzDbRecs||[]).map(r=>r&&String(r.id||'')).filter(Boolean)); }catch(_){ return new Set(); } })();   // v1.30.965 / v968 DBの一覧も
   (properties||[]).forEach(p=>{
     const koji = String(p.kojiName||"").trim();
     // 🏠 v1.30.439(山田「修繕でも原状回復性質があるやつは1クリックで進捗ダイアログ」):
@@ -28083,10 +28083,19 @@ async function fetchLedgerFromDb_({since='', maxMonths=3, signal}={}){
   // 🩹 v1.30.967(山田「966だけど泉ハイツ まだ事前でてない WIN版だと・Macは出てる」12/7):
   //   上の事前の控え(jizen_schedule の手元の写し)が古い端末では id が足されず、端末によって出たり出なかったりした。
   //   ⇒ **受注で、窓の始まり以降に台帳が動いた案件**も読む(端末の控えに頼らない)。12/7時点で増えるのは泉ハイツ202の1件だけ。
+  // 🩹 v1.30.968(山田「上杉902 もでてないね」WIN): 事前の一覧は**DBから毎回読む**(手元の控えは予備)。
+  //   902 は工程2件の修繕=台帳に事前の印が無いので、事前の一覧に載っているかでしか原状回復扱いにできない。
+  //   控えが古い端末(Windows)では載っていない扱いになり出なかった。読めた一覧は extractRestorations も使う(window.__jzDbRecs)。
+  try{
+    const jr = await fetch(`${SB_AUTH.url}/rest/v1/shared_config?select=value&key=eq.jizen_schedule`, { headers:{ 'apikey': SB_AUTH.key, 'Authorization': 'Bearer '+s.access_token, 'Accept':'application/json' }, cache:'no-store', signal });
+    if(jr.status===200){ const arr = await jr.json(); let v = arr && arr[0] && arr[0].value; if(typeof v==='string'){ try{ v = JSON.parse(v); }catch(_){ v = null; } }
+      if(v && !Array.isArray(v) && typeof v==='object') v = Object.values(v);
+      if(Array.isArray(v) && v.length) window.__jzDbRecs = v.filter(r=>r && r.id).map(r=>({ id:String(r.id), date:String(r.date||''), confirmedAt:String(r.confirmedAt||'') })); }
+  }catch(e){ if(e && e.name==='AbortError') throw e; }
   const __jzIds = (()=>{ try{
       const c = (typeof loadCachedJizen_==='function') ? loadCachedJizen_() : null;
       const from = `${months[months.length-1]}-01`;
-      return [...new Set(((c && c.records) || [])
+      return [...new Set(((c && c.records) || []).concat(window.__jzDbRecs || [])
         .filter(r=>r && /^[A-Za-z0-9_-]{6,64}$/.test(String(r.id||'')) && (String(r.date||'') >= from || String(r.confirmedAt||'') >= from))
         .map(r=>String(r.id)))].slice(0, 300);
     }catch(_){ return []; } })();
