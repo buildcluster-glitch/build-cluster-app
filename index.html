@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.970</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.971</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -27854,7 +27854,11 @@ function eventsDbReadOn_(){
 }
 // 📡 台帳(task-sync)のDB直読みスイッチ(v1.30.708・台帳DB「②射影のDB直読み=9/10-11」)。既定off。優先=端末>flags.json>共有設定
 function ledgerDbReadOn_(){
-  if(dbTripped_()) return false;   /* 🩺 v1.30.717: 自前退避中は台帳もGASで読む */
+  /* 🩺 v1.30.717: 自前退避中は台帳もGASで読む
+     → 🩹 v1.30.971(まどか「開き直しても☁でも『DBの不調で一時退避中』」12/7): 台帳は v1.30.831 から GAS へ逃げない
+        =退避中にDBも試さないと**必ず読めない**。物件マスタ等の別の読みの失敗(network)で退避に入り、台帳まで止まっていた。
+        台帳は退避中でもDBを試す(読めればその場で退避も解ける=noteDbRead_ の src:'db')。GASへ逃げる設定の時だけ従来どおり。 */
+  if(dbTripped_() && (typeof ledgerGasFallbackOn_==='function' && ledgerGasFallbackOn_())) return false;
   try{ const o = localStorage.getItem('bc_flag_ledgerDbRead'); if(o==='1') return true; if(o==='0') return false; }catch(_){}
   if(__staticFlags){ const r = __pickWriteFlag_(__staticFlags.ledgerDbRead); if(r !== null) return r; }
   const r2 = __calFlags ? __pickWriteFlag_(__calFlags.ledgerDbRead) : null;
