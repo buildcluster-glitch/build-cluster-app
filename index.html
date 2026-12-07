@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.972</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.973</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -38680,6 +38680,32 @@ async function manSign_(refs){
 }
 function manSigned_(ref){ const c = __man.signed.get(ref); return c ? c.url : ''; }
 // 本文を入れた後: 画像/動画/リンクの sb:manuals を署名URLへ。#manual: はアプリ内で開く。外へのリンクは新しいタブ
+// 🧭 v1.30.973(鈴木さん 12/7「マニュアルからURLタップ後、新規ブラウザで立ち上げて欲しい ※操作中カレンダー見れなくなる」)
+//   iPhone・iPad のホーム画面アプリは、外のリンクを target=_blank にしてもアプリの中の小窓で開く=開いている間カレンダーが見られない。
+//   → Safari へ渡す(x-safari-https://… 。Apple の説明は無いが iOS 17 以降のホーム画面アプリで動く報告あり)。
+//   渡せなかった時(1.5秒たっても画面がこのまま)は「アプリの中で開く」ボタンを出す=行き止まりにしない。Android・PC・Safariのタブは今までどおり
+function manIosHome_(){
+  try{ return navigator.standalone === true && 'popover' in HTMLElement.prototype; }catch(_){ return false; }   // standalone=iOSのホーム画面アプリだけにある印 / popover=iOS 17 以降
+}
+function manOpenInSafari_(url){
+  let left = false; const mark = () => { left = true; };
+  document.addEventListener('visibilitychange', mark); window.addEventListener('pagehide', mark); window.addEventListener('blur', mark);
+  try{ location.href = 'x-safari-' + url; }catch(_){}
+  setTimeout(() => {
+    document.removeEventListener('visibilitychange', mark); window.removeEventListener('pagehide', mark); window.removeEventListener('blur', mark);
+    if(!left && !document.hidden) manSafariFallback_(url);
+  }, 1500);
+}
+function manSafariFallback_(url){
+  const old = document.getElementById('man-safari-fb'); if(old) old.remove();
+  const d = document.createElement('div'); d.id = 'man-safari-fb';
+  d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:100000;background:#0f172a;color:#fff;border-radius:12px;padding:10px 12px;display:flex;align-items:center;gap:10px;font-size:13px;box-shadow:0 6px 20px rgba(0,0,0,.35)';
+  d.innerHTML = '<span style="flex:1">Safariが開かない時は →</span><button class="btn" id="man-safari-fb-open" style="white-space:nowrap">アプリの中で開く</button><button class="btn" id="man-safari-fb-x" style="padding:2px 8px">×</button>';
+  document.body.appendChild(d);
+  d.querySelector('#man-safari-fb-open').onclick = () => { d.remove(); window.open(url, '_blank', 'noopener'); };
+  d.querySelector('#man-safari-fb-x').onclick = () => d.remove();
+  setTimeout(() => { if(d.isConnected) d.remove(); }, 10000);
+}
 async function manWireBody_(host){
   const refs = [];
   const __vidSeen = new Set();   // 🎬 v1.30.956(山田「マニュアルに余計な動画いっぱい」): 本文で再生できる動画は、下の📎添付の欄では再生画面を重ねない
@@ -38695,7 +38721,9 @@ async function manWireBody_(host){
       }
     } else if(/^#manual:/.test(h||'')){
       a.onclick = e => { e.preventDefault(); manOpenPage_(h.slice(8)); };
-    } else if(/^https?:/i.test(h||'')){ a.target = '_blank'; a.rel = 'noopener'; }
+    } else if(/^https?:/i.test(h||'')){ a.target = '_blank'; a.rel = 'noopener';
+      if(manIosHome_()) a.onclick = e => { e.preventDefault(); manOpenInSafari_(a.href); };   // 🧭 v973: iPhone・iPadのホーム画面アプリは Safari へ渡す
+    }
   });
   host.querySelectorAll('a[data-mref]').forEach(a => a.onclick = async e => {
     e.preventDefault(); const r = a.getAttribute('data-mref');
@@ -39120,6 +39148,16 @@ function manEnsureModal_(){
   ov.querySelector('#man-q').oninput = e => { clearTimeout(qt); const q = e.target.value.trim(); qt = setTimeout(()=>manSearch_(q), 350);
     ov.classList.toggle('man-searching', !!q);   // ⛶の時も結果の一覧を出す(v877)
     if(q && window.innerWidth <= 760) manShowMain_(false); };   // スマホは結果の一覧へ
+  // 🔍 v1.30.973(鈴木さん 12/7「ページ移動すると検索機能応答しなくなる」): 言葉が欄に残ったままページやトップへ動くと、字を変えない限り結果の一覧へ戻れなかった
+  //   (スマホは一覧と本文が切り替え式。字が同じだと input が起きない)。Enter(iPhoneの「検索」キー)で、今の言葉の結果の一覧を出す
+  ov.querySelector('#man-q').addEventListener('keydown', e => {
+    if(e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;   // 変換の確定の Enter には手を出さない
+    const q = e.target.value.trim(); if(!q) return;
+    e.preventDefault(); clearTimeout(qt);
+    ov.classList.add('man-searching');
+    if(window.innerWidth <= 760){ manShowMain_(false); e.target.blur(); }   // スマホ: 一覧へ切り替えてキーボードをしまう
+    if(__man.q !== q || !__man.results) manSearch_(q);
+  });
   ov.querySelector('#man-filt-toggle').onclick = () => { __man.filtOpen = !__man.filtOpen; ov.querySelector('#man-filt').style.display = __man.filtOpen ? '' : 'none'; if(__man.filtOpen) manFillFilters_(); };
   const refilt = () => { __man.filt = { folder: ov.querySelector('#man-f-folder').value, user: ov.querySelector('#man-f-user').value.trim(),
                                          days: ov.querySelector('#man-f-days').value, sort: ov.querySelector('#man-f-sort').value, cat: ov.querySelector('#man-f-cat').value };
