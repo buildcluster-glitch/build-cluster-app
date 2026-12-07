@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.968</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.969</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -17193,6 +17193,9 @@ async function syncChecksFromGAS(opts){
   //   読み直さないので、9/18から動いていないペアレス505などは粗利が出ないままだった(山田 9/25)。→この版で1回だけフルで取り直す
   let __reingestOnce = false;
   try{ __reingestOnce = localStorage.getItem("bc_resto_reingest_v774") !== "1"; }catch(_){}
+  // 🔁 v1.30.969(山田「968だけど出てない」→☁で出た 12/7): 版が変わったら最初の同期は必ずフル。
+  //   読む条件を広げた版(965/967/968)でも、差分同期は「台帳が動いた案件」しか読まない=動いていない案件は最大1時間出なかった。
+  try{ if(localStorage.getItem("bc_full_once_ver") !== __myAppVersion_()) __reingestOnce = true; }catch(_){}
   const __forceFull  = !__lastSyncAt || __gasBaseEmpty || __reingestOnce || (Date.now() - __lastFullAt) > 60*60*1000;
   const __since = (!!silent && !__forceFull) ? __lastSyncAt : "";   // 手動(!silent)/初回/1時間ごと/土台空=フル
   // ⏱ サーバー無応答で「読み込み中」が永久に固まるのを防ぐ打切り(v1.30.245)。
@@ -17455,7 +17458,7 @@ async function syncChecksFromGAS(opts){
     // 🔁 差分同期: 次回の since 用にサーバー基準時刻を保存。フル同期した時刻も別途記録(1時間ごとの再照合判定用)
     localStorage.setItem("buildcluster_drive_synced_at", __syncedAt);
     if(!__partial) localStorage.setItem("buildcluster_drive_full_at", String(Date.now()));
-    if(!__partial){ try{ localStorage.setItem("bc_resto_reingest_v774", "1"); }catch(_){} }   // 💴 v1.30.774 フルで取り直せた=もう強制しない
+    if(!__partial){ try{ localStorage.setItem("bc_resto_reingest_v774", "1"); localStorage.setItem("bc_full_once_ver", __myAppVersion_()); }catch(_){} }   // 💴 v1.30.774 フルで取り直せた=もう強制しない
     lastAutoSyncAt = Date.now();
     __drvRetryN = 0;   // 🔁 成功したらリトライ回数リセット(v1.30.539)
     // 📈 忙しさの日次記録(v1.30.628): 同期直後=データが新しい時に1日1回だけ。失敗しても本流に影響なし
