@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.969</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.970</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -17218,7 +17218,7 @@ async function syncChecksFromGAS(opts){
     // 🛑 v1.30.831 GASの task-sync へは回さない(DBが読めない時は今の表示のまま・理由を出す)
     if(!data && !ledgerGasFallbackOn_()){
       if(__syncTO) clearTimeout(__syncTO);
-      const __why = ((typeof __ledgerReadStat!=='undefined' && __ledgerReadStat && __ledgerReadStat.fallback) || '') || ((typeof ledgerDbReadOn_==='function' && !ledgerDbReadOn_()) ? 'DBの不調で一時退避中' : '');
+      const __why = ((typeof __ledgerReadStat!=='undefined' && __ledgerReadStat && __ledgerReadStat.fallback) || '') || ((typeof ledgerDbReadOn_==='function' && !ledgerDbReadOn_()) ? ('DBの不調で一時退避中' + ((typeof __dbTrip!=='undefined' && __dbTrip && __dbTrip.why) ? '・理由 ' + String(__dbTrip.why).slice(0,60) : '')) : '');   // 🩺 v1.30.970 退避の理由も出す(まどか 12/7 理由が分からなかった)
       throw new Error('台帳をデータベースから読めませんでした' + (__why ? `（${__why}）` : '') + '。しばらくして🔄を押してください');
     }
     if(!data){
