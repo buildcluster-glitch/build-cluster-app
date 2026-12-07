@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.973</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.974</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -38389,6 +38389,7 @@ function manPageCardHtml_(p, byId, opt){
       ${pills.length?`<div class="man-pc-row">${pills.join('')}</div>`:''}
       ${catChips?`<div class="man-pc-row" style="margin-top:4px">${catChips}</div>`:''}
       ${path.length?`<div class="man-pc-sub">${esc(path.join(' › '))}</div>`:''}
+      ${opt.snip?`<div class="man-pc-snip">${opt.snip}</div>`:''}
       </div>${th}
     </div>`;
 }
@@ -38903,6 +38904,7 @@ function manEnsureModal_(){
   #manualModal .man-td-t{font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
   #manualModal .man-td-empty{padding:10px 12px;margin-bottom:12px;font-size:12px;color:var(--muted)}
   #manualModal .man-pc-sub{font-size:11px;color:var(--muted);margin-top:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #manualModal .man-pc-snip{font-size:12px;color:#475569;font-weight:400;margin-top:5px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
   #manualModal .man-pill{padding:1px 8px;border-radius:10px;font-size:11px;font-weight:700;white-space:nowrap}
   #manualModal .man-chip{font-size:11px;color:#475569;font-weight:600;background:#f1f5f9;padding:1px 7px;border-radius:6px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
   #manualModal .man-sec{display:flex;align-items:center;gap:8px;margin:14px 0 6px;font-size:13px;font-weight:800;color:#334155}
@@ -39107,7 +39109,7 @@ function manEnsureModal_(){
   ov.querySelector('#man-fab').onclick = () => manScrollTop_();
   ov.querySelector('#man-fab-home').onclick = () => ov.querySelector('#man-home').click();   // 🏠 上の帯のトップと同じ(v886)
   ov.querySelector('#man-main').addEventListener('scroll', manOnScroll_, { passive:true });
-  ov.querySelector('#man-trash-toggle').onclick = () => { __man.trash = !__man.trash; __man.q=''; ov.querySelector('#man-q').value=''; __man.results=null; manLoadTree_(); };
+  ov.querySelector('#man-trash-toggle').onclick = () => { __man.trash = !__man.trash; __man.q=''; ov.querySelector('#man-q').value=''; __man.results=null; __man.searchKey=''; manLoadTree_(); manSearchLeave_(); };
   ov.querySelector('#man-back-nav').onclick = () => manNavGo_(-1);
   ov.querySelector('#man-fwd-nav').onclick = () => manNavGo_(1);
   ov.querySelector('#man-font').onclick = () => { const order = ['m','l','s']; let f = 'm'; try{ f = localStorage.getItem(MAN_FONT_KEY) || 'm'; }catch(_){}
@@ -39157,6 +39159,7 @@ function manEnsureModal_(){
     ov.classList.add('man-searching');
     if(window.innerWidth <= 760){ manShowMain_(false); e.target.blur(); }   // スマホ: 一覧へ切り替えてキーボードをしまう
     if(__man.q !== q || !__man.results) manSearch_(q);
+    else if(__man.mode !== 'search') manRenderSearch_();   // v974: PCは右のカードの一覧へ戻す(スマホ・編集中は中で何もしない)
   });
   ov.querySelector('#man-filt-toggle').onclick = () => { __man.filtOpen = !__man.filtOpen; ov.querySelector('#man-filt').style.display = __man.filtOpen ? '' : 'none'; if(__man.filtOpen) manFillFilters_(); };
   const refilt = () => { __man.filt = { folder: ov.querySelector('#man-f-folder').value, user: ov.querySelector('#man-f-user').value.trim(),
@@ -39193,7 +39196,7 @@ async function manOpen_(){
   manLoadLibs_().catch(()=>{});
   await manLoadTree_();
   { const ch = await manCheckNew_(); if(ch && ch.at) manSeenSet_(ch.at); manDot_(false); }   // 開いたら新着は見たことにする(一覧は __man.changes に残る)
-  if(!__man.cur && !['edit','folder','cat','stale','rel','bk'].includes(__man.mode)){ manRenderHome_(); manShowMain_(true); }
+  if(!__man.cur && !['edit','folder','cat','stale','rel','bk','search'].includes(__man.mode)){ manRenderHome_(); manShowMain_(true); }
 }
 async function manLoadTree_(){
   manStatus_('読み込み中…');
@@ -39215,11 +39218,12 @@ function manRenderList_(){
   if(__man.results){
     const rs = __man.results;
     const byId = manBuildTree_(__man.tree).byId;
+    const sc = window.innerWidth <= 760 ? manSearchCardsHtml_(rs, __man.q || '', byId) : null;   // 🔍 v974: スマホは結果をカードで(PCは右の広い所にカード・ここは行のまま)
     host.innerHTML = `<div style="font-size:11px;color:var(--muted);padding:4px 6px">${__man.q?`「${escapeHtml(__man.q)}」 `:''}${manFilterActive_()?'(絞り込み中) ':''}${rs.length}件${rs.length>=200?'(先頭200件)':''}</div>` +
-      (rs.length ? rs.map(r => `<div class="man-row${__man.cur&&__man.cur.id===r.id?' on':''}" data-pid="${escapeHtml(r.id)}" style="flex-direction:column;align-items:flex-start">
+      (rs.length ? sc ? `<div class="man-cards one" style="padding:2px 4px 8px">${sc.cards}</div>${sc.more}` : rs.map(r => `<div class="man-row${__man.cur&&__man.cur.id===r.id?' on':''}" data-pid="${escapeHtml(r.id)}" style="flex-direction:column;align-items:flex-start">
          <div>📄 ${escapeHtml(r.title)}${r.hit_att?' <span style="font-size:10px;color:#7c3aed">📎添付名</span>':''}</div>
          <div style="font-size:10px;color:var(--muted);font-weight:400">${escapeHtml(manFolderPath_(byId, r.folder_id).slice(-2).join(' › '))}${r.updated_by?` ・ ${escapeHtml(r.updated_by)}`:''}${r.updated_at?` ${escapeHtml(manAgo_(r.updated_at))}`:''}</div>
-         ${r.snippet?`<div style="font-size:11px;color:#64748b;font-weight:400">${manSnippetHtml_(r.snippet, __man.q)}</div>`:''}</div>`).join('')
+         ${manSnipClean_(r.snippet, __man.q)?`<div style="font-size:11px;color:#64748b;font-weight:400">${manSnippetHtml_(manSnipClean_(r.snippet, __man.q), __man.q)}</div>`:''}</div>`).join('')
         : '<div style="padding:16px;color:var(--muted)">見つかりませんでした</div>');
   } else if(__man.trash){
     const ps = (__man.tree.pages||[]).slice().sort((a,b)=>String(b.updated_at).localeCompare(String(a.updated_at)));
@@ -39249,6 +39253,7 @@ function manRenderList_(){
   }
   if(__man.results && __man.q){ try{ manBkSearchInto_(host, __man.q); }catch(e){ console.warn('[man bk]', e); } }   // 🏢 物件も(v878)
   host.querySelectorAll('[data-pid]').forEach(el => el.onclick = () => { __man.hl = __man.results ? __man.q : ''; manOpenPage_(el.dataset.pid); });
+  if(__man.results && host.querySelector('.man-pc')) manWireSearchCards_(host);   // v974: カードのサムネ・「もっと見る」
   host.querySelectorAll('[data-fid]').forEach(el => el.onclick = e => {
     if(e.target.closest('[data-fmenu]')) return;
     const id = el.dataset.fid; __man.folderId = id;
@@ -39294,7 +39299,7 @@ async function manLoadHome_(){
   let h;
   try{ [h] = await Promise.all([manRpc_('manual_home', { p_limit: 30 }), manLoadLibs_().catch(()=>{}), manLoadVsum_().catch(()=>{})]); }
   catch(e){ manRenderHomeOld_(); return; }
-  if(__man.cur || ['edit','folder','cat','stale','rel','bk'].includes(__man.mode)) return;   // 読み込み中に別のページ・フォルダ・カテゴリなどを開いた
+  if(__man.cur || ['edit','folder','cat','stale','rel','bk','search'].includes(__man.mode)) return;   // 読み込み中に別のページ・フォルダ・カテゴリなどを開いた
   const ACT = { import:['NotePMから','#e0e7ff','#3730a3'], create:['🆕 新規','#dcfce7','#15803d'], edit:['更新','#fef3c7','#b45309'], restore:['復元','#fce7f3','#9d174d'] };
   const byId = manBuildTree_(__man.tree || { folders:[], pages:[] }).byId;
   const actPill = a => { const x = ACT[a]; return x ? `<span class="man-pill" style="background:${x[1]};color:${x[2]}">${x[0]}</span>` : ''; };
@@ -39362,22 +39367,99 @@ function manNewFromHome_(){
   main.prepend(box);
   box.querySelector('#man-nf-go').onclick = () => { __man.folderId = box.querySelector('#man-nf').value; manStartNew_(); };
 }
+// 🔍 v1.30.974(山田 12/7「マニュアル検索したときの記事一覧もカードっぽくだしたい」)
+//   検索・絞り込みの結果を、トップやフォルダと同じカード(サムネ・更新・置き場)+当たった所の抜粋で出す。
+//   PC: 右の広い所にカードを並べる(左の一覧は行のまま=ページを開いた後の切り替え用)。スマホ: 一覧そのものをカードに。
+//   サムネの読み込みが重ならないよう、まず60件・「もっと見る」で60件ずつ。戻る(‹)で検索の前の画面へ・進む(›)で結果へ
+const MAN_SR_STEP = 60;
+// 抜粋から記号を落とす(本文は記号つきの文=<img …>・:::note・**・#・[字](リンク) がそのまま返ってくる・前後が途中で切れていることも多い)
+//   本物の検索結果 865件で残りかすを数えて決めた(12/7): < > =" ]( sb: が残らないこと
+function manSnipClean_(s, q){
+  const ql = String(q || '').toLowerCase();
+  // タグ(切れはしも)は落とす。ただし画像の名前(title・alt)に言葉が当たっていた時は、名前だけ残す
+  const tag = t => { const m = ql && /(?:title|alt)\s*=\s*"([^"]*)/i.exec(t); return m && m[1].toLowerCase().includes(ql) ? ' 🖼 ' + m[1] + ' ' : ' '; };
+  let x = String(s || '');
+  if(!/[<>]/.test(x) && /(?:^|[\s"'])(?:src|title|alt|width|height|href|style|class)\s*=\s*["']/i.test(x)) x = tag(x);   // 前も後ろも切れて、丸ごとタグの中
+  return x
+    .replace(/<\/?[a-zA-Z!][^>]*>/g, tag).replace(/<\/?[a-zA-Z!][^>]*$/, tag)            // タグ(後ろで切れた分も)。<4-1.見出し> のような字は残す
+    .replace(/^[^<>]*["']\s*\/?>/, tag).replace(/^\/?[a-zA-Z][a-zA-Z0-9]*\s*\/?>/, ' ')  // 前で切れたタグのしっぽ
+    .replace(/!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\([^)]*\)/g, '$1')                        // [字](リンク) → 字(字の中の [ ] は1段まで)
+    .replace(/!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]\([^)]*$/, '$1')                          // 後ろで切れたリンク
+    .replace(/\]\([^)]*\)?/g, ' ').replace(/!?\[([^\[\]]*)$/, '$1')                      // 前で切れたリンクの残り・閉じていない [
+    .replace(/sb:manuals\/\S*/g, ' ')                                                    // 添付の参照
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+    .replace(/:::note\s+\w+|:::/g, ' ').replace(/-{3,}/g, ' ')
+    .replace(/[#*_`<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// 結果 → カードの並び。戻り {cards, more}
+function manSearchCardsHtml_(rs, q, byId){
+  const tp = new Map(((__man.tree && __man.tree.pages) || []).map(p => [p.id, p]));
+  const max = __man.srMax || MAN_SR_STEP;
+  const cards = (rs || []).slice(0, max).map(r => {
+    const p = Object.assign({}, tp.get(r.id) || {}, { id: r.id, title: r.title, folder_id: r.folder_id });
+    if(!p.updated_at){ p.updated_at = r.updated_at; p.updated_by = r.updated_by; }
+    const sn = manSnipClean_(r.snippet, q);
+    return manPageCardHtml_(p, byId, { badge: r.hit_att ? '<span class="man-pill" style="background:#ede9fe;color:#6d28d9">📎 添付名</span>' : '', snip: sn ? manSnippetHtml_(sn, q) : '' });
+  }).join('');
+  const rest = (rs || []).length - max;
+  const more = rest > 0 ? `<div style="text-align:center;padding:10px 0 4px"><button class="btn man-mini" data-srmore="1">もっと見る(あと${rest}件)</button></div>` : '';
+  return { cards, more };
+}
+function manWireSearchCards_(root){
+  manWireCards_(root);   // サムネ・カテゴリの札・リアクション
+  root.querySelectorAll('.man-pc[data-pid]').forEach(el => el.onclick = e => { if(e.target.closest('[data-copen]')) return; __man.hl = __man.q || ''; manOpenPage_(el.dataset.pid); });   // 開いた先で言葉に印
+  const mo = root.querySelector('[data-srmore]'); if(mo) mo.onclick = () => { __man.srMax = (__man.srMax || MAN_SR_STEP) + MAN_SR_STEP; manRenderList_(); manRenderSearch_(); };
+}
+// PC: 右の広い所に結果のカード。スマホ(一覧のほうがカード)・編集中(画面を差し替えない)は何もしない
+function manRenderSearch_(){
+  const main = document.getElementById('man-main'); if(!main || !__man.tree || !__man.results) return;
+  if(window.innerWidth <= 760 || __man.mode === 'edit') return;
+  const rs = __man.results, q = __man.q || '';
+  const keep = __man.mode === 'search' ? main.scrollTop : 0;
+  __man.mode = 'search'; __man.cur = null; __man.folderView = '';
+  if(!__man.navLock){   // 打つたびに履歴を積まない: いちばん上が検索なら言葉だけ差し替える
+    const n = __man.nav, top = n.stack[n.i];
+    if(top && top.t === 'search'){ top.id = q; n.stack.length = n.i + 1; manNavButtons_(); } else manNavRecord_('search', q);
+  }
+  const h = manSearchCardsHtml_(rs, q, manBuildTree_(__man.tree).byId);
+  main.innerHTML = `
+    <div class="man-hero" style="border-left-color:#fbbf24">
+      <div style="font-size:11px;color:var(--muted);margin-bottom:4px"><a href="#" data-home="1">🏠</a> › 🔍 検索</div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <b style="font-size:19px">${q ? `🔍 「${escapeHtml(q)}」` : '🔍 絞り込み'}</b>
+        <span class="man-pill" style="background:#fef3c7;color:#b45309">${rs.length}件${rs.length>=200?'(先頭200件)':''}</span>
+        ${manFilterActive_() ? '<span class="man-pill" style="background:#e0f2fe;color:#0369a1">絞り込み中</span>' : ''}
+      </div>
+    </div>
+    <div class="man-cards">${rs.length ? h.cards : '<span style="color:var(--muted);font-size:13px">見つかりませんでした</span>'}</div>${h.more}`;
+  manWireSearchCards_(main); manAddFooter_(main);
+  const hm = main.querySelector('[data-home]'); if(hm) hm.onclick = e => { e.preventDefault(); __man.mode = 'view'; __man.cur = null; manRenderHome_(); };
+  main.scrollTop = keep; manShowMain_(true);
+}
+// 検索を消した時: カードの画面なら、検索の前の画面へ戻る(無ければトップ)
+function manSearchLeave_(){
+  if(__man.mode !== 'search' || __man.navLock) return;
+  const n = __man.nav;
+  if(n.i > 0 && n.stack[n.i] && n.stack[n.i].t === 'search'){ manNavGo_(-1); return; }
+  __man.mode = 'view'; __man.cur = null; manRenderHome_(); manShowMain_(true);
+}
 async function manSearch_(q){
   __man.q = q;
   const f = __man.filt;
-  if(!q && !manFilterActive_()){ __man.results = null; manRenderList_(); return; }
+  if(!q && !manFilterActive_()){ __man.results = null; __man.searchKey = ''; manRenderList_(); manSearchLeave_(); return; }   // v974: 途中の検索の答えは捨てる・カードの画面からは元の画面へ
   manStatus_('検索中…');
   const key = JSON.stringify([q, f]); __man.searchKey = key;
+  if(__man.srKey !== key){ __man.srKey = key; __man.srMax = MAN_SR_STEP; }
   let rs;
   if(!q && f.cat && !f.folder && !f.user && !f.days && __man.tree){
     rs = manCatIndex_(__man.tree).pagesOf(f.cat).map(p => ({ id:p.id, folder_id:p.folder_id, title:p.title, updated_at:p.updated_at, updated_by:p.updated_by, snippet:'' }));
-    manStatus_(''); __man.results = rs; manRenderList_(); return;
+    manStatus_(''); __man.results = rs; manRenderList_(); manRenderSearch_(); return;
   }
   try{ rs = await manRpc_('manual_search2', { p_q: q, p_folder_id: f.folder || null, p_user: f.user || null, p_since: manSinceDate_(f.days), p_sort: f.sort || null }); manStatus_(''); }
   catch(e){ rs = []; manStatus_('検索できませんでした'); }
   if(__man.searchKey !== key) return;   // 打っている間に次の検索が始まった
   if(f.cat && __man.tree){ const ok = new Set(manCatIndex_(__man.tree).pagesOf(f.cat).map(p => p.id)); rs = (rs||[]).filter(r => ok.has(r.id)); }
-  __man.results = rs; manRenderList_();
+  __man.results = rs; manRenderList_(); manRenderSearch_();
 }
 async function manMarkReviewed_(){
   const p = __man.cur; if(!p) return;
@@ -39959,6 +40041,12 @@ async function manNavGo_(d){
     else if(st.t === 'rel') await manOpenRelated_(st.id);
     else if(st.t === 'bk') await (st.id ? manRenderBukken_(st.id) : manRenderBukkenList_());
     else if(st.t === 'ann') await manRenderAnnounce_();
+    else if(st.t === 'search'){   // v974: 検索結果へ=その言葉で出し直す
+      const qi = document.getElementById('man-q'); if(qi) qi.value = st.id;
+      const mo = document.getElementById('manualModal'); if(mo) mo.classList.toggle('man-searching', !!st.id);
+      await manSearch_(st.id);
+      if(!__man.results || __man.mode !== 'search'){ __man.mode = 'view'; __man.folderView = ''; __man.cur = null; manRenderList_(); await manLoadHome_(); manShowMain_(true); }
+    }
     else { __man.mode = 'view'; __man.folderView = ''; __man.cur = null; manRenderList_(); await manLoadHome_(); manShowMain_(true); }
   } finally { __man.navLock = false; manNavButtons_(); }
 }
@@ -40146,6 +40234,7 @@ async function manOpenPage_(id, opt){
     main.innerHTML = '<div style="padding:20px;color:#dc2626">このページは見つかりません(NotePMで消されていたページへのリンクかもしれません)</div>'; return;
   }
   __man.cur = p; __man.folderId = p.folder_id;
+  if(__man.mode === 'search') __man.mode = 'view';   // v974: 読み込みの間に検索のカードが出ていても、ここからはページ
   manNavRecord_('page', p.id);
   try{ localStorage.setItem(MAN_LAST_KEY, p.id); }catch(_){}
   if(!p.is_deleted){ manRecentSave_(p.id, p.title); __man.viewP = manRpc_('manual_view', { p_page_id: p.id }).catch(()=>{}); }
