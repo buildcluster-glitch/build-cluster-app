@@ -93,7 +93,7 @@
   #cloudSyncBadge.off{background:#dc2626;font-size:8px;padding:0 3px;min-width:auto}
   header.app-header::-webkit-scrollbar{height:4px}
   header.app-header::-webkit-scrollbar-thumb{background:#d1d5db;border-radius:2px}
-  .app-title{font-weight:700;font-size:15px;margin-right:6px;white-space:nowrap;flex-shrink:0;display:none}  /* PCは非表示・📱のみ表示(v1.30.496) */
+  .app-title{font-weight:700;font-size:15px;margin-right:6px;white-space:nowrap;flex-shrink:0;display:flex;align-items:center;cursor:pointer;padding:0 2px}  /* 🔢 v1.30.972(山田「だして」12/7): PCも小さく表示。窓の題名の版は端末によって出ない(まどか)。押すと版の確認+最新に更新 */
   /* 📱 表示倍率ボタン(スマホのみ・v1.30.497)。PCは #calZoomSwitch(70/85/100%)があるので非表示 */
   .cal-zoom-mobile{display:none;align-items:center;gap:0;flex-shrink:0;border:1px solid var(--border);border-radius:6px;background:#fff;overflow:hidden}
   .cal-zoom-mobile button{
@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.971</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.972</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
