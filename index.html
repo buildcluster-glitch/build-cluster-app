@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.974</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.975</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -5174,6 +5174,22 @@
       return new Response(JSON.stringify({ ok:true, key:body.key, db:(r||'applied'), _dbWrite:true }),
         { status:200, headers:{ 'Content-Type':'application/json' } });
     }).catch(function(e){
+      // 🛡 v1.30.975(12/8 事故): ログイン切れ/直近の読みが予備の道(古い中身の恐れ)の時は、GASへ丸ごと上書きしに行かない。
+      //   丸ごとの保存なので、古い読みを元にした値がDBの新しい値(他人の入力)を消してしまう。手元の入力は端末に残り、入り直した後の同期で届く。
+      try{
+        var __kind = String((e && e.evKind) || '');
+        var __st = window.__scReadStat;
+        var __staleRead = !!(__st && __st.src === 'gas' && __st.fallback);
+        if(__kind === 'no-session' || __kind === 'auth' || __staleRead){
+          var __why = String(body.key) + ': GASへ落とさず止めた(' + (__kind || 'stale-read') + (__staleRead ? '・読み=' + __st.fallback : '') + ')';
+          if(String(body.key) !== 'calendar_fallback_log'){
+            try{ if(typeof noteDbFallback_==='function') noteDbFallback_('shared-write-blocked', __why); }catch(_){}
+            if(Date.now() - __scDbFallbackAt > 600000){ __scDbFallbackAt = Date.now();
+              if(typeof showAutoSyncToast==='function') showAutoSyncToast((__kind==='no-session'||__kind==='auth') ? '🔐 ログインが切れています。右上の🔐から入り直してください(入力はこの端末に残っています)' : '⚠ DBから読めていないので、共有設定の保存を止めています(入力はこの端末に残っています)'); }
+          }
+          return new Response(JSON.stringify({ ok:false, key:body.key, blocked:true, conflict:true, error:'blocked-stale' }), { status:200, headers:{ 'Content-Type':'application/json' } });
+        }
+      }catch(_){}
       // ②⑤失敗しても保存を落とさない= 今までの経路へ。再送・記録の仕組みはそのまま効く
       // 🔁 v1.30.822: 予備の道の記録(calendar_fallback_log)そのものの失敗は記録しない・トーストも出さない
       //   (10/17 見積が発見: このキーがDBの許可リストに無く毎回400→その失敗がまた記録に積まれる堂々巡りで254件中238件がこれだった)
@@ -8137,16 +8153,26 @@ function __ovIsZombie_(e){
 // 共通LWWマージ(ゾンビ排除つき・v1.30.600で全共有マップに展開)。a=サーバー b=ローカル。
 //   ⚠サーバーが空(初期化/読み損ね)の時はゾンビ排除しない=ローカルが復元の最後の砦(従来の挙動を維持)。
 //   ⚠atが無い/読めないエントリはゾンビ扱いしない(古い形式のデータを壊さない)。
+// 🛡 v1.30.975(12/8 木村さんの休み4件が消えた事故・山田「けっこう重大なバグでは」): 南部さんのPCでログインが切れ、
+//   共有設定を予備の道(GAS)から読んだら中身が古かった(12/7以降が無い)。ゾンビ規則が「サーバーに無い24h超の手元」を
+//   捨て→丸ごとDBへ上書き=他人の休み・付箋・修繕の担当が消えた。⇒ **読みがDBから来た時だけゾンビ規則を効かせる**。
+function __scRemoteTrusted_(){
+  try{
+    if(typeof sharedDbReadOn_==='function' && sharedDbReadOn_()!==true) return true;   // DB読みOFFの端末=従来どおり
+    const st = window.__scReadStat; return !!(st && st.src==='db');
+  }catch(_){ return false; }
+}
 function lwwMergeZombieSafe_(a, b){
   const out = {};
-  const remoteHasAny = !!(a && Object.keys(a).length);
+  const trusted = __scRemoteTrusted_();   // 🛡 v1.30.975: 予備の道で読んだ時はゾンビ規則を丸ごと止める
+  const remoteHasAny = !!(a && Object.keys(a).length) && trusted;
   const keys = new Set([...Object.keys(a||{}), ...Object.keys(b||{})]);
   keys.forEach(k=>{
     const ea = a?.[k], eb = b?.[k];
     if(!ea){ if(!(remoteHasAny && __ovIsZombie_(eb))) out[k] = eb; return; }   // ローカルのみ: サーバーに他のデータが有るのに24h超届いていない=ゾンビ→捨てる
     if(!eb){ out[k] = ea; return; }
     if(String(eb.at||'') >= String(ea.at||'')){                    // ローカルが新しい
-      out[k] = (__ovIsZombie_(eb) && JSON.stringify(ea)!==JSON.stringify(eb))
+      out[k] = (trusted && __ovIsZombie_(eb) && JSON.stringify(ea)!==JSON.stringify(eb))
         ? ea                                                       // …が24h超なのにサーバーに届いていない=ゾンビ→サーバーを正
         : eb;
     } else out[k] = ea;
