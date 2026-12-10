@@ -3112,7 +3112,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.975</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.976</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -12341,6 +12341,7 @@ function mergeAnnounce_(a,b){
     const w=(String(it.updatedAt||'')>=String(ex.updatedAt||''))?it:ex;   // 新しい方のtext等を採用
     const merged=Object.assign({},ex,w);
     merged.acked=Array.from(new Set([...(ex.acked||[]),...(it.acked||[])]));   // 確認は和集合(消えない)
+    { const r=announceMergeReplies_(ex.replies, it.replies); if(r) merged.replies=r; }   // 💬 一言は人ごとに新しい方(v1.30.976)
     merged.deleted=!!(ex.deleted||it.deleted);
     out[it.id]=merged;
   });
@@ -12553,9 +12554,73 @@ function addAnnounce_(text, to, photos, kakunin, files, keep, extra){
     // 投稿者は自動で確認済み
   mutateAnnounce_(map=>{ map.items=(map.items||[]).concat([it]); return map; });
 }
-function ackAnnounce_(id){
+// 💬 受け取った人の一言(v1.30.976・鈴木要望12/10「受信者がコメント(一言でもいい)を送信者に送れるように」)
+//   it.replies = { 名前: {text, at} }。1人1つ(書き直すと上書き)。出した人の連絡バー・過去の連絡に名前と一緒に出る。
+//   ⚠ 2人がほぼ同時に一言を送っても消えないよう、merge は人ごとに at の新しい方を残す(全体の後勝ちにしない)。
+const ANNOUNCE_REPLY_MAX = 200;
+function announceMergeReplies_(a, b){
+  const A=(a&&typeof a==='object'&&!Array.isArray(a))?a:null, B=(b&&typeof b==='object'&&!Array.isArray(b))?b:null;
+  if(!A && !B) return null;
+  const out=Object.assign({}, A||{});
+  Object.keys(B||{}).forEach(k=>{ const x=B[k]; if(!x||typeof x!=='object') return; const y=out[k];
+    if(!y || String(x.at||'')>=String(y.at||'')) out[k]=x; });
+  return out;
+}
+function announceRepliesList_(it){
+  const r=(it&&it.replies&&typeof it.replies==='object')?it.replies:{};
+  return Object.keys(r).map(k=>({staff:k, text:String((r[k]&&r[k].text)||''), at:String((r[k]&&r[k].at)||'')}))
+    .filter(x=>x.text).sort((x,y)=>x.at.localeCompare(y.at));
+}
+function announceRepliesHtml_(it, opts){
+  const list=announceRepliesList_(it); if(!list.length) return '';
+  const disp=s=>(typeof getStaffDisplayName==='function')?getStaffDisplayName(s):s;
+  const p=n=>String(n).padStart(2,'0');
+  return `<div class="announce-replies" style="flex-basis:100%;margin-top:5px;display:flex;flex-direction:column;gap:3px">`+list.map(x=>{
+    const d=new Date(x.at); const dt=isNaN(d)?'':`${d.getMonth()+1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    return `<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:3px 8px;font-size:${(opts&&opts.size)||12}px;color:#1e3a8a;white-space:pre-wrap;word-break:break-word">💬 <b>${escapeHtml(disp(x.staff))}</b> ${escapeHtml(x.text)} <span style="font-size:10px;color:#64748b">${dt}</span></div>`;
+  }).join('')+`</div>`;
+}
+function announceMyReply_(it, me){ const r=it&&it.replies&&it.replies[me]; return (r&&r.text)?String(r.text):''; }
+function ackAnnounce_(id, reply){
   const me=(typeof getMyself==='function')?getMyself():""; if(!me){ alert('先に「👤 自分」を設定してください(👤マイ)'); return; }
-  mutateAnnounce_(map=>{ (map.items||[]).forEach(it=>{ if(it.id===id){ it.acked=Array.from(new Set([...(it.acked||[]), me])); it.updatedAt=new Date().toISOString(); } }); return map; });
+  const __r=String(reply||'').trim().slice(0, ANNOUNCE_REPLY_MAX);
+  mutateAnnounce_(map=>{ (map.items||[]).forEach(it=>{ if(it.id===id){ it.acked=Array.from(new Set([...(it.acked||[]), me]));
+    if(__r){ const now=new Date().toISOString(); it.replies=Object.assign({}, (it.replies&&typeof it.replies==='object')?it.replies:{}, {[me]:{text:__r, at:now}}); }
+    it.updatedAt=new Date().toISOString(); } }); return map; });
+}
+// 💬 あとから一言を送る/書き直す(確認済みのあとでも)。空にすると取り消し
+function replyAnnounce_(id, text){
+  const me=(typeof getMyself==='function')?getMyself():""; if(!me){ alert('先に「👤 自分」を設定してください(👤マイ)'); return; }
+  const t=String(text||'').trim().slice(0, ANNOUNCE_REPLY_MAX); const now=new Date().toISOString();
+  return mutateAnnounce_(map=>{ (map.items||[]).forEach(it=>{ if(it.id===id){
+    it.replies=Object.assign({}, (it.replies&&typeof it.replies==='object')?it.replies:{}, {[me]:{text:t, at:now}});
+    it.updatedAt=now; } }); return map; });
+}
+function announcePromptReply_(id){
+  const me=(typeof getMyself==='function')?getMyself():""; if(!me){ alert('先に「👤 自分」を設定してください(👤マイ)'); return; }
+  const it=(loadAnnounceMap_().items||[]).find(x=>x && x.id===id); if(!it) return;
+  const disp=s=>(typeof getStaffDisplayName==='function')?getStaffDisplayName(s):s;
+  const cur=announceMyReply_(it, me);
+  const v=prompt(`${disp(it.by||'')}さんへ一言(${ANNOUNCE_REPLY_MAX}字まで)${cur?'\n空にすると取り消します':''}`, cur);
+  if(v===null) return;
+  if(v.trim()===cur) return;
+  replyAnnounce_(id, v);
+  if(typeof showAutoSyncToast==='function') showAutoSyncToast(v.trim()?'💬 一言を送りました':'💬 一言を取り消しました');
+}
+// 🔔 出した人へ: 自分の連絡に新しい一言が来たら1回だけ知らせる(この端末で見た印は localStorage)
+const ANNOUNCE_REPLY_SEEN_KEY='bc_announce_reply_seen';
+function announceNotifyNewReplies_(me){
+  if(!me) return;
+  let seen={}; try{ seen=JSON.parse(localStorage.getItem(ANNOUNCE_REPLY_SEEN_KEY)||'{}')||{}; }catch(_){ seen={}; }
+  const first=!localStorage.getItem(ANNOUNCE_REPLY_SEEN_KEY);
+  const fresh=[]; const next={};
+  (loadAnnounceMap_().items||[]).forEach(it=>{ if(!it||it.by!==me) return;
+    announceRepliesList_(it).forEach(x=>{ const k=it.id+'|'+x.staff; next[k]=x.at; if(seen[k]!==x.at && x.staff!==me) fresh.push(x); }); });
+  try{ localStorage.setItem(ANNOUNCE_REPLY_SEEN_KEY, JSON.stringify(next)); }catch(_){}
+  if(first || !fresh.length) return;   // 初回(この版にした直後)は今までの分を知らせない
+  const disp=s=>(typeof getStaffDisplayName==='function')?getStaffDisplayName(s):s;
+  const x=fresh[fresh.length-1];
+  if(typeof showAutoSyncToast==='function') showAutoSyncToast(`💬 ${disp(x.staff)}さんから一言: ${x.text.slice(0,40)}${fresh.length>1?` ほか${fresh.length-1}件`:''}`);
 }
 function deleteAnnounce_(id){
   mutateAnnounce_(map=>{ (map.items||[]).forEach(it=>{ if(it.id===id){ it.deleted=true; it.updatedAt=new Date().toISOString(); } }); return map; });
@@ -12647,6 +12712,7 @@ function renderAnnouncePopup_(){
       ${announcePhotosHtml_(it, 140)}
       ${announceKakuninHtml_(it)}
       <div style="font-size:11px;color:#92700e;margin-top:6px">${escapeHtml(disp(it.by||''))} ${dt}${it.editedAt?' (編集済)':''}</div>
+      <input type="text" data-ap-reply="${escapeHtml(it.id)}" maxlength="${ANNOUNCE_REPLY_MAX}" placeholder="💬 ${escapeHtml(surnameOf_(it.by||''))}さんへ一言(なくてもOK)" style="margin-top:10px;width:100%;box-sizing:border-box;padding:9px 10px;font-size:15px;border:1px solid #fcd34d;border-radius:8px;background:#fff">
       <button class="btn primary" data-ap-ack="${escapeHtml(it.id)}" style="margin-top:10px;width:100%;padding:11px;font-size:15px;font-weight:800;background:#16a34a;border-color:#16a34a">${kakuninOf_(it)?'✓ 送信まで済ませました':'✓ 確認しました'}</button>
     </div>`;
   }).join('');
@@ -12660,7 +12726,10 @@ function renderAnnouncePopup_(){
       b.disabled=true; b.textContent='確認中…';
       const __it=(loadAnnounceMap_().items||[]).find(x=>x && x.id===b.dataset.apAck);
       if(!(await announceKakuninConfirm_(__it))){ b.disabled=false; b.textContent=__label; return; }
-      if(typeof ackAnnounce_==='function') ackAnnounce_(b.dataset.apAck);
+      const __rin=b.closest('.ap-item') && b.closest('.ap-item').querySelector('[data-ap-reply]');
+      const __reply=__rin ? __rin.value : '';
+      if(typeof ackAnnounce_==='function') ackAnnounce_(b.dataset.apAck, __reply);
+      if(String(__reply||'').trim() && typeof showAutoSyncToast==='function') showAutoSyncToast('💬 一言を送りました');
       const card=b.closest('.ap-item'); if(card) card.remove();
       if(!body.querySelector('.ap-item')) ov.classList.remove('show');   // 全部確認したら閉じる
     };
@@ -12690,6 +12759,7 @@ function renderAnnounceBar_(){
     if(!announceIsForMe_(it, me)) return false;
     return !(me && (it.acked||[]).includes(me));
   });
+  try{ announceNotifyNewReplies_(me); }catch(_){}   // 💬 自分の連絡に新しい一言(v1.30.976)
   if(!items.length){ bar.style.display='none'; bar.innerHTML=''; return; }
   const all=announceStaffAll_();
   const disp=s=>(typeof getStaffDisplayName==='function')?getStaffDisplayName(s):s;
@@ -12716,6 +12786,8 @@ function renderAnnounceBar_(){
       ${announceAllAcked_(it) ? `<span class="announce-acked" style="background:#dcfce7;color:#166534;padding:1px 8px;border-radius:8px" title="宛先全員が確認しました。🗑で消してください">✅ 全員確認済み → 🗑で消す</span>` : ''}
       ${notYet.length?`<span class="announce-notyet-wrap">未:${notYet.map(s=>`<span class="announce-badge" title="${escapeHtml(disp(s))} 未確認">${escapeHtml(surnameOf_(s))}</span>`).join('')}</span>`:''}
       ${(!iAcked && typeof announceIsSnoozed_==='function' && announceIsSnoozed_(it.id)) ? `<button class="announce-later" data-aid="${it.id}" title="⏰あとで確認する 中です。押すと解除して、いま確認画面を出します" style="background:#fef3c7;border:1px solid #f59e0b;color:#92400e;font-size:11px;font-weight:700;padding:1px 8px;border-radius:8px;cursor:pointer">⏰あとで(${escapeHtml(announceSnoozeUntil_(it.id))}まで)</button>` : ''}
+      ${announceRepliesHtml_(it)}
+      ${(!mine && me) ? `<button class="announce-reply" data-aid="${it.id}" title="出した人へ一言を送る" style="background:#eff6ff;border:1px solid #93c5fd;color:#1d4ed8;font-size:12px;font-weight:700;padding:3px 9px;border-radius:6px;cursor:pointer;flex-shrink:0;white-space:nowrap">💬 一言${announceMyReply_(it, me)?'(済)':''}</button>` : ''}
       ${iAcked ? `<span class="announce-acked">✓確認済</span>` : `<button class="announce-ack" data-aid="${it.id}">✓ 確認</button>`}
       ${mine ? `<button class="announce-edit" data-aid="${it.id}" title="編集">✎</button>` : ''}
       ${mine ? `<button class="announce-del" data-aid="${it.id}" title="削除">🗑</button>` : ''}
@@ -12734,6 +12806,7 @@ function renderAnnounceBar_(){
       if(await announceKakuninConfirm_(__it)) ackAnnounce_(b.dataset.aid);
     });
     // ⏰ あとで確認する を解除して、いま確認画面を出す(v1.30.615)
+    bar.querySelectorAll('.announce-reply').forEach(b=>b.onclick=()=>announcePromptReply_(b.dataset.aid));
     bar.querySelectorAll('.announce-later').forEach(b=>b.onclick=()=>{ if(typeof unsnoozeAnnounce_==='function') unsnoozeAnnounce_(b.dataset.aid); renderAnnounceBar_(); });
     bar.querySelectorAll('.announce-del').forEach(b=>b.onclick=()=>{ if(confirm('この連絡事項を削除しますか？(全員から消えます)')) deleteAnnounce_(b.dataset.aid); });
     // ✎ 投稿者の本文編集(インライン・Enter確定/Shift+Enter改行/Esc取消)v1.30.307
@@ -23799,8 +23872,18 @@ function announceHistItemHtml_(it, me){
         <div style="font-size:14px;margin-top:4px;white-space:pre-wrap;word-break:break-word;color:#0f172a">${escapeHtml(it.text||'')}</div>
         ${announcePhotosHtml_(it, 80)}
         ${announceKakuninHtml_(it)}
+        ${announceRepliesHtml_(it)}
+        ${(!mine && me && !it.deleted) ? `<button type="button" data-announce-reply="${escapeHtml(it.id)}" style="margin-top:5px;font-size:12px;font-weight:700;color:#1d4ed8;border:1px solid #93c5fd;background:#eff6ff;border-radius:6px;padding:2px 9px;cursor:pointer">💬 ${announceMyReply_(it, me)?'一言を書き直す':'一言を送る'}</button>` : ''}
       </div>`;
 }
+// 💬 過去の連絡・マニュアルの📢から一言(v1.30.976)
+document.addEventListener('click', e=>{
+  const b = e.target && e.target.closest ? e.target.closest('[data-announce-reply]') : null;
+  if(!b) return;
+  e.preventDefault(); e.stopPropagation();
+  announcePromptReply_(b.getAttribute('data-announce-reply'));
+  setTimeout(()=>{ try{ const m=document.getElementById('announceHistModal'); if(m && m.classList.contains('show')){ const q=m.querySelector('#ah-q'); if(q) q.dispatchEvent(new Event('input')); } }catch(_){} }, 300);
+}, true);
 function openAnnounceHistory_(){
   const me=(typeof getMyself==='function')?getMyself():"";
   if(!me){ alert('先に「👤 自分」を設定してください(👤マイ)'); return; }
