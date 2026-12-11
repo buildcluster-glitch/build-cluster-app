@@ -2854,6 +2854,11 @@
   #inventoryView .inv-st-row .st-alert.order button{border:1.5px solid var(--inv-danger);background:#fef2f2;color:var(--inv-danger);
     border-radius:6px;font-weight:800;font-size:12px;padding:3px 8px;cursor:pointer;line-height:1.2}
   #inventoryView .inv-st-row .st-alert.ordered{color:#1d4ed8;font-size:12px;font-weight:700}
+  /* 📥 棚卸から入荷(v1.30.977・山田「棚卸で入荷記録も」) */
+  #inventoryView .inv-st-row .st-rcv:empty{display:none}
+  #inventoryView .inv-st-row .st-rcv{margin-top:4px}
+  #inventoryView .inv-st-row .st-rcv button{border:1.5px solid #2563eb;background:#eff6ff;color:#1d4ed8;
+    border-radius:6px;font-weight:800;font-size:12px;padding:3px 8px;cursor:pointer;line-height:1.2;white-space:nowrap}
   /* 🛒 購入リンク・価格の推移(v1.30.864) */
   #inventoryView a.inv-buy{display:inline-block;margin-left:6px;padding:2px 8px;border:1.5px solid #f59e0b;border-radius:6px;
     background:#fffbeb;color:#b45309;font-size:12px;font-weight:800;text-decoration:none;line-height:1.3;white-space:nowrap;vertical-align:middle}
@@ -3112,7 +3117,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.976</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.977</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -3638,7 +3643,7 @@
       <div id="inv-tab-stocktake" class="inv-hidden">
         <div class="inv-st-head">
           <h2>週次棚卸</h2>
-          <p class="desc">場所ごとに実数を入力 → 差分の理由を選ぶ → 記録で在庫修正</p>
+          <p class="desc">場所ごとに実数を入力 → 差分の理由を選ぶ → 記録で在庫修正<br>注文した品が届いていたら、先に行の「📥 届いた」で入荷を記録</p>
           <div class="inv-chips" id="inv-st-loc-chips" style="margin-bottom:10px"></div>
           <div class="inv-st-stats">
             <div class="inv-st-stat"><div class="n" id="inv-st-total">0</div><div class="l">品目数</div></div>
@@ -35796,6 +35801,21 @@ function stStockAlertHtml_(item, real){
   if(a.kind==='order') return `<button type="button" data-stkord="${item.id}" title="最低 ${item.minStock}・不足 ${a.shortage}個${a.onOrd?`(発注中 ${a.onOrd}を含めても)`:''}">⚠ 要注文 不足${a.shortage}</button>${invBuyLinkHtml_(item, '🛒 購入')}`;
   return `📦 発注中 ${a.onOrd}個`;
 }
+// 📥 棚卸の行から入荷を記録(v1.30.977・山田「棚卸で入荷記録もつけられたら便利」)
+//   届いたのに📥入荷を押し忘れた発注は「発注中」のまま残り、実効在庫に二重に数えられて要注文が出なくなる。
+//   数えるついでにその場で入荷にする。押すと既存の入荷シート(部分入荷・受領者・日付)をそのまま開く=記録の形は発注タブと同じ。
+function stPendingOrders_(itemId){
+  return state.orders
+    .filter(o=>o.itemId===itemId && o.status==='ordered' && (o.qty||0)>(o.receivedQty||0))
+    .sort((a,b)=>String(a.orderDate||'').localeCompare(String(b.orderDate||'')));
+}
+function stRcvHtml_(item){
+  const ps = stPendingOrders_(item.id);
+  if(!ps.length) return '';
+  const rem = ps.reduce((s,o)=>s+Math.max(0,(o.qty||0)-(o.receivedQty||0)),0);
+  const o = ps[0];
+  return `<button type="button" data-stkrcv="${esc(o.id)}" title="発注日 ${esc(fmtD(o.orderDate))}の発注を入荷にする">📥 届いた ${rem}個${ps.length>1?`(${ps.length}件)`:''}</button>`;
+}
 function stStockAlertCls_(item, real){ const a = stStockAlert_(item, real); return a ? a.kind : ''; }
 function renderStocktake(){
   const locFilter = state.ui.stocktakeLocFilter;
@@ -35853,6 +35873,7 @@ function renderStocktake(){
             <div class="nm">${esc(i.name)}</div>
             <div class="sub">${esc(i.sku)} · ${esc(i.category)}<span class="st-buy">${stStockAlertCls_(i, real)==='order'?'':invBuyLinkHtml_(i, '🛒')}</span></div>
             <div class="st-alert ${stStockAlertCls_(i, real)}">${stStockAlertHtml_(i, real)}</div>
+            <div class="st-rcv">${stRcvHtml_(i)}</div>
           </div>
           <div class="syss">記録<br><b>${i.stock}</b></div>
           <input type="number" inputmode="numeric" min="0" placeholder="実数" value="${hasVal?v:''}" data-stk="${i.id}">
@@ -37494,8 +37515,10 @@ function openReceive(orderId){
   $('#inv-rcv-hint').textContent = `残り${remaining}個まで入力可能。部分入荷はそのまま残数を減らして処理します。`;
   $('#inv-rcv-date').value = todayISO();
   $('#inv-rcv-note').value = '';
+  // 受領者の既定: 在庫の👤マイ > 棚卸の実施者 > カレンダーの「自分」(v1.30.977・棚卸から開いた時もタップ不要に)
+  const rcvMe = state.currentUser || (state.ui && state.ui.stocktakeMember) || (typeof getMyself==='function' ? getMyself() : '') || '';
   $('#inv-rcv-member').innerHTML = state.members.map(m=>{
-    const on = state.currentUser===m ? 'on' : '';
+    const on = rcvMe===m ? 'on' : '';
     return `<button type="button" class="${on}" data-m="${esc(m)}">${esc(m)}</button>`;
   }).join('');
   openSheet('sheet-receive');
@@ -38052,6 +38075,9 @@ function bindEvents(){
   };
   // 「OK」= 在庫数をそのまま実数に入れるワンタップ(v1.30.321木村)
   $('#inv-st-rows').onclick = e=>{
+    // 📥 届いた = その発注の入荷シートを開く(v1.30.977)。入荷後は記録の数が増え、入力済みの実数との差分が自動で出し直される
+    const rcv = e.target.closest('[data-stkrcv]');
+    if(rcv){ openReceive(rcv.dataset.stkrcv); return; }
     // ⚠ 要注文 = その場で発注画面へ。数量は不足数を入れておく(v1.30.863・山田)
     const ord = e.target.closest('[data-stkord]');
     if(ord){
