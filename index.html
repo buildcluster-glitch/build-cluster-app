@@ -3161,7 +3161,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.982</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.983</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -15585,6 +15585,10 @@ function applyJizenRecords_(records){
       seen.add(r.id);
       return;
     }
+    // 🛑 v1.30.983: この端末で一度出した(seen)のに今見当たらない=誰かが消した/印で隠れている。作り直さない。
+    //   作り直すと「印で隠れた本物」と重なる→管理の端末がまとめて消す→また作る、を全員の端末で数分おきに
+    //   くり返していた(12/12 ペアレス仙台泉中央103 1,048回・花京院足利ビル305 3,369回=消した印が1日150件ずつ増えた)。
+    if(seen.has(r.id)) return;
     // 新規 insert
     const memoLines = [];
     if(r.koji) memoLines.push(`工事: ${r.koji}`);
