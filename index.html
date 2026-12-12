@@ -3148,7 +3148,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.979</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.980</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -18999,7 +18999,7 @@ function renderHeaderDuty_(){
       const pd = sanpaiPending_();
       const __pa = pd.createdAt || pd.at; let __since = '';
       try{ const d=new Date(__pa); if(!isNaN(d)) __since = `${d.getMonth()+1}/${d.getDate()}〜`; }catch(_){}
-      label = `🗑産廃回収 <span class="sp-pend">依頼中(日付回答待)</span><span class="sp-by">${escapeHtml(disp(pd.by))}</span>`;
+      label = `🗑産廃回収 <span class="sp-pend">依頼中(日付回答待)</span><span class="sp-by">${escapeHtml(surnameOf_(disp(pd.by)))}</span>`;
       tip = `産廃回収は業者に依頼中で、回収日の返事待ちです\n依頼者: ${disp(pd.by)}${__since?'\n依頼: '+__since.replace('〜',''):''}${pd.kago?'\n籠数: '+pd.kago+'台':''}${pd.denkyu?'\n💡 電球回収あり':''}\n\n日付が決まったらクリックして回収日を登録(依頼中は自動で消えます)`;
       cls = 'pend';
     }else{
