@@ -3132,6 +3132,15 @@
       try{ var cn=navigator.connection||{}; msg+='\n['+document.readyState+' 段階:'+(window.__bootStage||'本体前')+' proj:'+(window.bcBuildProjection?'有':'無')
         +' 描画:'+(window.__bootRenderedFlag?'済':'未')+' 文字数:'+document.documentElement.innerHTML.length+' 回線:'+(navigator.onLine?'on':'off')+(cn.effectiveType?' '+cn.effectiveType:'')
         +' SW:'+(navigator.serviceWorker&&navigator.serviceWorker.controller?'有':'無')+']'; }catch(_){}
+      // 🩹 v1.30.982 容量(Safari系の数え方)を添えて、端末の記録に残す→次に開けた時に台帳(calendar_fallback_log)へ届く
+      try{ var u=0,ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+        var W=function(x){ x=String(x||''); return (ios&&/[^\u0000-\u00ff]/.test(x))?x.length*2:x.length; };
+        for(var j=0;j<localStorage.length;j++){ var kk=localStorage.key(j)||''; u+=W(kk)+W(localStorage.getItem(kk)); }
+        msg+=' 容量:'+Math.round(u/5242880*100)+'%'; }catch(_){}
+      try{ var fl=JSON.parse(localStorage.getItem('bc_fb_log')||'[]')||[]; var me=''; try{ me=String(localStorage.getItem('buildcluster_schedule_me')||'').replace(/[ 　]/g,''); }catch(_){}
+        fl.push({id:Date.now().toString(36)+'bw',at:new Date().toISOString(),who:me,where:'boot-white',why:msg.replace(/\n/g,' ').slice(0,300),
+          ver:((document.querySelector('#appVerChip span')||{}).textContent||''),dev:(navigator.userAgent||'').replace(/^Mozilla\/5\.0 \(/,'').slice(0,40),n:1});
+        localStorage.setItem('bc_fb_log',JSON.stringify(fl.slice(-50))); }catch(_){}
       box.innerHTML='<div style="font-size:18px;font-weight:800;margin-bottom:8px">⚠ アプリが起動できませんでした</div>'
         +'<div style="margin-bottom:10px">下のボタンで、この端末の控えを消して開き直します(予定は消えません)。直らない時は、この画面を撮って山田さんへ。</div>'
         +'<button id="bootFixBtn" style="width:100%;padding:12px;border:0;border-radius:9px;background:#2563eb;color:#fff;font-size:15px;font-weight:800">🔄 控えを消して開き直す</button>'
@@ -3152,7 +3161,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.981</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.982</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -15648,10 +15657,14 @@ const HATCHUSHO_CACHE_KEY = "buildcluster_hatchusho_cache";
 function __hatchushoMoveinSig_(recs){
   return (recs||[]).map(r=>`${r&&r.id}:${((r&&r.header)||{}).moveinDate||""}`).join("|");
 }
+let __hatchushoMem_ = null;
 function loadCachedHatchusho_(){
+  if(__hatchushoMem_) return __hatchushoMem_;
   try{ const raw = localStorage.getItem(HATCHUSHO_CACHE_KEY); return raw ? JSON.parse(raw) : null; }catch(e){ return null; }
 }
 function saveCachedHatchusho_(records){
+  // 📱 v1.30.982 iPhone/Safari系は端末に置かない(約30万字×2=満杯の1割強・鈴木iPhone白画面)。5分ごとに取り直すので困らない
+  try{ if(typeof lsIsWebKitQuota_==='function' && lsIsWebKitQuota_()){ localStorage.removeItem(HATCHUSHO_CACHE_KEY); __hatchushoMem_={records, fetchedAt:new Date().toISOString()}; return; } }catch(_){}
   try{ localStorage.setItem(HATCHUSHO_CACHE_KEY, JSON.stringify({records, fetchedAt:new Date().toISOString()})); }catch(e){}
 }
 async function fetchHatchushoData(opts={}){
