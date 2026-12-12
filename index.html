@@ -329,6 +329,9 @@
   .sanpai-btn .sp-kago{color:#b45309;margin-left:3px}
   /* 🕐 時間帯・確度(v1.30.651) */
   .sanpai-btn .sp-slot{color:#0369a1;margin-left:4px;font-weight:700}
+  .sanpai-btn .sp-pend{color:#c2410c;margin-left:3px;font-size:10px;border:1px solid #fdba74;background:#fff7ed;border-radius:5px;padding:0 4px}
+  .sanpai-btn .sp-by{margin-left:4px;color:#334155}
+  .sanpai-btn.pend{border-color:#fdba74;background:#fffbf5}
   .sanpai-btn .sp-plan{color:#7c3aed;margin-left:4px;font-size:10px;border:1px dashed #a78bfa;border-radius:5px;padding:0 4px}
   /* 🗑 休日帯に出すごみ回収バッジ(v1.30.651・山田「休みのしたあたり」) */
   .sanpai-badge{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:700;white-space:nowrap;
@@ -3145,7 +3148,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.978</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.979</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -8751,6 +8754,11 @@ function sanpaiHistory_(n){
   const map=loadSanpai_(); const today=(typeof fmtDate==='function')?fmtDate(new Date()):new Date().toISOString().slice(0,10);
   return Object.keys(map).filter(d=>SANPAI_DATE_KEY.test(d) && map[d] && !map[d].deleted && d<today).sort().reverse().slice(0, n||5).map(d=>Object.assign({date:d}, map[d]));
 }
+// 📨 依頼中(日付回答待) v1.30.979(山田「次回未定の他に 依頼中(日付回答待) 山田 みたいなステータスもほしい」)
+//   同じ 'sanpai' の items に日付ではないキー 'pending' で持つ(古い版は日付キーしか見ないので無視するだけ・LWWでそのまま運ばれる)。
+//   回収日を登録したら自動で消す。
+const SANPAI_PENDING_KEY = 'pending';
+function sanpaiPending_(){ const e = loadSanpai_()[SANPAI_PENDING_KEY]; return (e && !e.deleted && e.by) ? e : null; }
 async function fetchSanpai_(opts={}){
   const s=loadGasSettings(); const local=loadSanpai_();
   if(!s.url||!s.token){ return local; }
@@ -18985,6 +18993,15 @@ function renderHeaderDuty_(){
       if(__more > 0) label += `<span class="sp-kago">ほか${__more}件</span>`;
       tip = `次回の産廃回収\n回収日: ${nx.date} ${__sl}${nx.plan?'(予定=まだ未確定)':'(確定)'}\n依頼者: ${nx.by||'(未設定)'}\n籠数: ${nx.kago?nx.kago+'台':'-'}${nx.denkyu?'\n💡 電球回収あり':''}${(typeof sanpaiRecTip_==='function')?sanpaiRecTip_(nx):''}\n\nクリックで編集`;
       cls = '';
+      const __pd = (typeof sanpaiPending_==='function') ? sanpaiPending_() : null;   // 📨 v1.30.979 別に依頼中もある時
+      if(__pd){ label += `<span class="sp-pend">＋依頼中</span>`; tip += `\n\n📨 ほかに依頼中(日付回答待): ${disp(__pd.by)}`; }
+    }else if(typeof sanpaiPending_==='function' && sanpaiPending_()){
+      const pd = sanpaiPending_();
+      const __pa = pd.createdAt || pd.at; let __since = '';
+      try{ const d=new Date(__pa); if(!isNaN(d)) __since = `${d.getMonth()+1}/${d.getDate()}〜`; }catch(_){}
+      label = `🗑産廃回収 <span class="sp-pend">依頼中(日付回答待)</span><span class="sp-by">${escapeHtml(disp(pd.by))}</span>`;
+      tip = `産廃回収は業者に依頼中で、回収日の返事待ちです\n依頼者: ${disp(pd.by)}${__since?'\n依頼: '+__since.replace('〜',''):''}${pd.kago?'\n籠数: '+pd.kago+'台':''}${pd.denkyu?'\n💡 電球回収あり':''}\n\n日付が決まったらクリックして回収日を登録(依頼中は自動で消えます)`;
+      cls = 'pend';
     }else{
       label = '🗑産廃回収 次回未定';
       tip = '次回の産廃回収は未定（クリックで登録）\n※当番の役割「ゴミ籠交換手配」';
@@ -19019,8 +19036,9 @@ function openSanpaiPop_(anchorEl, dateHint){
   // 編集中の状態(既存があればそれを、無ければ新規=依頼者は自分・籠数1・時間帯は不明)
   let st, origDate;
   const load_ = (rec, d0)=>{
-    st = { date: rec ? rec.date : (d0||""), by: rec ? (rec.by||"") : (me||""), kago: rec ? (rec.kago||1) : 1,
-           denkyu: rec ? !!rec.denkyu : false, slot: rec ? (rec.slot||"") : "", plan: rec ? !!rec.plan : false };
+    const pd0 = (!rec && typeof sanpaiPending_==='function') ? sanpaiPending_() : null;   // 📨 v1.30.979 依頼中の中身を引き継ぐ
+    st = { date: rec ? rec.date : (d0||""), by: rec ? (rec.by||"") : ((pd0&&pd0.by)||me||""), kago: rec ? (rec.kago||1) : ((pd0&&pd0.kago)||1),
+           denkyu: rec ? !!rec.denkyu : !!(pd0&&pd0.denkyu), slot: rec ? (rec.slot||"") : "", plan: rec ? !!rec.plan : false };
     origDate = rec ? rec.date : "";
   };
   load_(nx, dateHint);
@@ -19030,6 +19048,13 @@ function openSanpaiPop_(anchorEl, dateHint){
   const draw = ()=>{
     pop.innerHTML = `
       <div class="qp-title">🗑 産廃回収の登録 <span style="font-size:11px;color:#64748b;font-weight:400">当番の「ゴミ籠交換手配」</span></div>
+      ${(()=>{ const pd=(typeof sanpaiPending_==='function')?sanpaiPending_():null; if(!pd) return '';
+        let since=''; try{ const d=new Date(pd.createdAt||pd.at); if(!isNaN(d)) since=` ${d.getMonth()+1}/${d.getDate()}に依頼`; }catch(_){}
+        return `<div class="qp-sec" style="background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:6px 8px">
+          <div style="font-size:12px;font-weight:700;color:#c2410c">📨 依頼中(日付回答待) ${escapeHtml(disp(pd.by))}<span style="font-weight:400;color:#64748b">${since}</span></div>
+          <div style="font-size:11px;color:#64748b;margin-top:2px">日付が決まったら下で回収日を選んで保存 → 依頼中は自動で消えます</div>
+          <div style="margin-top:4px"><button id="sp-pend-clear" style="font-size:11px;border:1px solid #cbd5e1;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer">依頼中を取り消す</button></div>
+        </div>`; })()}
       ${(()=>{ const up=(typeof sanpaiUpcoming_==='function')?sanpaiUpcoming_():[];
         if(!up.length && !origDate) return '';
         const md=x=>{ const d=parseDate(x); return (d&&!isNaN(d))?`${d.getMonth()+1}/${d.getDate()}(${DOW_JA[d.getDay()]})`:x; };
@@ -19077,6 +19102,7 @@ function openSanpaiPop_(anchorEl, dateHint){
           return `<div>${ds} ・ 籠${h.kago?h.kago+'台':'-'}${h.denkyu?' 💡':''} ・ ${escapeHtml(disp(h.by||'-'))}</div>`; }).join('')}</div></div>`:''}
       <div class="qp-actions">
         ${origDate?`<button class="qp-detail" id="sp-del" style="background:#fee2e2;color:#dc2626">🗑 削除</button>`:''}
+        ${!origDate?`<button class="qp-detail" id="sp-pend" style="background:#fff7ed;color:#c2410c;border:1px solid #fdba74;white-space:nowrap" title="業者に頼んだけど回収日の返事がまだの時（日付なしで保存）">📨 依頼中で保存</button>`:''}
         <span style="flex:1"></span>
         <button class="qp-detail" id="sp-cancel">キャンセル</button>
         <button class="qp-close" id="sp-save" style="background:#0f172a;color:#fff">✓ 保存</button>
@@ -19090,6 +19116,17 @@ function openSanpaiPop_(anchorEl, dateHint){
     pop.querySelectorAll('#sp-kago button').forEach(b=>{ b.onclick=()=>{ st.kago = parseInt(b.dataset.k,10)||1; draw(); }; });
     pop.querySelector('#sp-denkyu').onclick = ()=>{ st.denkyu = !st.denkyu; draw(); };
     pop.querySelector('#sp-cancel').onclick = ()=> pop.remove();
+    { const pb = pop.querySelector('#sp-pend'); if(pb) pb.onclick = async ()=>{   // 📨 v1.30.979
+        if(!st.by){ alert('依頼者を選んでください'); return; }
+        pb.disabled = true;
+        try{ await setSanpai_(SANPAI_PENDING_KEY, { by:st.by, kago:st.kago, denkyu:!!st.denkyu });
+          pop.remove(); if(typeof render==='function') render();
+          if(typeof showAutoSyncToast==='function') showAutoSyncToast(`📨 産廃回収を「依頼中(日付回答待)」にしました（${disp(st.by)}）`);
+        }catch(e){ pb.disabled=false; alert('保存に失敗: '+(e&&e.message||e)); } }; }
+    { const pc = pop.querySelector('#sp-pend-clear'); if(pc) pc.onclick = async ()=>{
+        if(!confirm('産廃回収の「依頼中」を取り消しますか？')) return;
+        await setSanpai_(SANPAI_PENDING_KEY, null).catch(()=>{});
+        pop.remove(); if(typeof render==='function') render(); }; }
     const del = pop.querySelector('#sp-del');
     if(del) del.onclick = async ()=>{
       if(!confirm(`${origDate} の産廃回収の登録を削除しますか？`)) return;
@@ -19108,6 +19145,7 @@ function openSanpaiPop_(anchorEl, dateHint){
         // 日付を変更した場合は旧レコードを削除(同じ予定が2件残らないように)
         if(origDate && origDate !== dv && typeof setSanpai_==='function') await setSanpai_(origDate, null).catch(()=>{});
         if(typeof setSanpai_==='function') await setSanpai_(dv, { by:st.by, kago:st.kago, denkyu:!!st.denkyu, slot:st.slot||"", plan:!!st.plan });
+        if(!origDate && typeof sanpaiPending_==='function' && sanpaiPending_()) await setSanpai_(SANPAI_PENDING_KEY, null).catch(()=>{});   // 📨 v1.30.979 日付が決まったので依頼中は消す
         pop.remove(); if(typeof render==='function') render();
         if(typeof showAutoSyncToast==='function') showAutoSyncToast(`🗑 産廃回収を登録しました（${dv} ${sanpaiSlotLabel_(st.slot)}${st.plan?'・予定':''} 籠${st.kago}台${st.denkyu?' 💡電球あり':''}）`);
       }catch(e){ btn.disabled=false; btn.textContent='✓ 保存'; alert('保存に失敗: '+(e&&e.message||e)); }
