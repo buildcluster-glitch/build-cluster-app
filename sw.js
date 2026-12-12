@@ -3,13 +3,16 @@
 // 更新時はバージョンを上げる → ユーザー次回起動時にキャッシュ更新
 
 // ⚠版を上げるたびにここも上げる。据え置きだと古い実体が居座り続ける(v1.30.406のまま固定されていた)
-const CACHE = 'build-cluster-app-v1.30.980';
+const CACHE = 'build-cluster-app-v1.30.981';
 const ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icon.svg',
   './kurasuke.png',
+  // 🩹 v1.30.981(鈴木 iPhone 4Gで「読み込みが終わっていません」12/12): index.html が起動途中で同期読込みする projection.js。
+  //   ここに無いと、版を上げるたびに古いキャッシュごと消え、次の起動で電波待ち=画面が出ない。?v= は index.html の読込みと完全一致させる
+  './projection.js?v=1.30.824',
 ];
 
 self.addEventListener('install', e=>{
@@ -40,23 +43,28 @@ self.addEventListener('fetch', e=>{
   // cache:'no-cache' = HTTPキャッシュ(GitHub Pagesのmax-age=600)を経由せず毎回サーバーに確認
   // (変更なければ304で軽い。これが無いと配信後最大10分間 古いHTMLが返り続ける)
   if(e.request.mode === 'navigate' || e.request.destination === 'document'){
-    e.respondWith(
-      fetch(e.request, {cache:'no-cache'}).then(res => {
-        // 🔴v1.30.756: **成功した時だけ**キャッシュに入れる。
-        //   旧実装は応答の中身を見ずに焼いていたので、公開の差し替え中に返る
-        //   エラーページや中途半端な応答を掴むと、それが**真っ白の画面として残り続けた**。
-        //   (2026-09-20 スマホで真っ白。10分で3回公開した直後)
-        if(res && res.ok && res.type === 'basic'){
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone)).catch(()=>{});
-        }
-        // 失敗の応答はキャッシュに残っている**前の正しい画面**で受ける(白画面を見せない)
-        if(res && !res.ok){
-          return caches.match('./index.html').then(r => r || res);
-        }
-        return res;
-      }).catch(()=> caches.match(e.request).then(r => r || caches.match('./index.html')))
-    );
+    // 🩹 v1.30.981: 電波が弱いと最新の取得が終わらず真っ白で待ち続けた(鈴木 iPhone 4G 12/12)。
+    //   4秒で返事が来なければ、キャッシュにある前の画面で先に開く。取得は裏で続け、次回の起動で新しい版になる。
+    const net = fetch(e.request, {cache:'no-cache'}).then(res => {
+      if(res && res.ok && res.type === 'basic'){
+        const clone = res.clone();
+        caches.open(CACHE).then(c => c.put(e.request, clone)).catch(()=>{});
+      }
+      return res;
+    });
+    e.waitUntil(net.catch(()=>{}));
+    e.respondWith(new Promise(resolve => {
+      let done = false;
+      const give = r => { if(!done && r){ done = true; resolve(r); } };
+      const fromCache = () => caches.match(e.request).then(r => r || caches.match('./index.html'));
+      const timer = setTimeout(() => { fromCache().then(r => give(r)); }, 4000);
+      net.then(res => {
+        if(res && res.ok){ clearTimeout(timer); give(res); return; }
+        fromCache().then(r => { clearTimeout(timer); give(r || res); });
+      }).catch(() => {
+        fromCache().then(r => { clearTimeout(timer); give(r || Response.error()); });
+      });
+    }));
     return;
   }
   // cache-first for others (icon, manifest)

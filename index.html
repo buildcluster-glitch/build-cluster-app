@@ -3128,6 +3128,10 @@
       var box=document.createElement('div');
       box.style.cssText='position:fixed;inset:0;z-index:2147483646;background:#fff;padding:24px 18px;font:14px/1.7 -apple-system,sans-serif;color:#0f172a;overflow:auto';
       var msg=errs.length? errs.slice(0,3).join('\n') : '(エラーの記録なし・読み込みが終わっていません)';
+      // 🩹 v1.30.981 どこで止まったか: 読込み状態/本体の到達点/projection.js/初回描画/保存容量/回線
+      try{ var cn=navigator.connection||{}; msg+='\n['+document.readyState+' 段階:'+(window.__bootStage||'本体前')+' proj:'+(window.bcBuildProjection?'有':'無')
+        +' 描画:'+(window.__bootRenderedFlag?'済':'未')+' 文字数:'+document.documentElement.innerHTML.length+' 回線:'+(navigator.onLine?'on':'off')+(cn.effectiveType?' '+cn.effectiveType:'')
+        +' SW:'+(navigator.serviceWorker&&navigator.serviceWorker.controller?'有':'無')+']'; }catch(_){}
       box.innerHTML='<div style="font-size:18px;font-weight:800;margin-bottom:8px">⚠ アプリが起動できませんでした</div>'
         +'<div style="margin-bottom:10px">下のボタンで、この端末の控えを消して開き直します(予定は消えません)。直らない時は、この画面を撮って山田さんへ。</div>'
         +'<button id="bootFixBtn" style="width:100%;padding:12px;border:0;border-radius:9px;background:#2563eb;color:#fff;font-size:15px;font-weight:800">🔄 控えを消して開き直す</button>'
@@ -3148,7 +3152,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.980</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.981</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -4830,7 +4834,7 @@
 </div>
 
 <script src="projection.js?v=1.30.824"></script><!-- 📡 v1.30.780 射影(見積アプリ src/projection.js をそのまま写したもの・改造禁止。台帳のDB直接書き込みに使う) -->
-<script>
+<script>window.__bootStage='本体開始';
 // =========================================================
 // ビルドクラスタ スケジュール管理アプリ Phase 1A
 // データは localStorage に保存（Phase 1Bで Firebase 化予定）
@@ -5679,7 +5683,9 @@ const TIME_COL_W = 50;  // 時間列幅(px)
 const STORAGE_KEY = "buildcluster_schedule_v1";
 
 // ===== State =====
+window.__bootStage='状態読込';
 let state = loadState();
+window.__bootStage='状態読込済';
 // ===== 🗃 IndexedDB移行(容量上限の実質撤廃) v1.30.396 =====
 //   台帳/同期由来で増える大きいデータ(原状回復/修繕/最終確認/物件マスタ/立会)を localStorage(~5MB)
 //   から IndexedDB(数百MB〜GB)へ。予定/休暇/事務タスクは「開いた瞬間の描画」に必要かつ小さいので localStorage維持。
@@ -5706,7 +5712,7 @@ function idbSet_(key,val){ return idbOpen_().then(db=>new Promise((res,rej)=>{ c
 let __bootRendered=false;
 function bootRenderOnce_(){
   if(__bootRendered) return; __bootRendered=true;
-  try{ if(typeof render==='function') render(); }catch(_){}
+  try{ if(typeof render==='function') render(); window.__bootRenderedFlag=true; }catch(e){ try{ (window.__bootErrs||[]).push('初回描画: '+((e&&e.message)||e)+' '+String((e&&e.stack)||'').split('\n').slice(0,2).join(' / ')); }catch(_){} }   // 🩹 v1.30.981 握りつぶさず見張りに渡す
   requestAnimationFrame(()=>requestAnimationFrame(()=>{ try{ if(typeof scrollToTodayRobust==='function') scrollToTodayRobust(); }catch(_){} }));
 }
 async function bootstrapIdb_(){
@@ -35031,6 +35037,7 @@ if(_shouldAutoSeed && state.events.length===0 && state.leaves.length===0){
 // 🖼 初回描画は IDB(重いデータ)ロード後に1回だけ(2度描き/チラつき防止 v1.30.397)。
 //   通常は bootstrapIdb_ が~15msで bootRenderOnce_ を呼ぶ。IDBが遅い/失敗しても150msの保険でここが先に描く。
 setTimeout(()=>{ if(typeof bootRenderOnce_==='function') bootRenderOnce_(); }, 150);
+window.__bootStage='本体ほぼ終わり';
 // 自動同期セットアップ（focus / visibility / 5分ポーリング）
 setupAutoSync();
 // 起動時に1回サイレント同期(設定済みなら)
