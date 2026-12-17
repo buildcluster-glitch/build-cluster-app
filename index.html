@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.984</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.985</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -4953,7 +4953,8 @@
     _inflight = (_scOn_() ? _dbBatch_() : Promise.resolve(null))
       .then(function(vals){
         if (vals) { _cache = vals; _cacheAt = Date.now(); return _cache; }
-        return _gasBatch_(base, token, _scOn_());   // OFF or DB失敗 → GASバッチ(従来)
+        if (_scOn_()) return null;                  // 🛡 v1.30.985: DB読みONで失敗 → GASへ行かない(呼び元は「読めなかった」扱い=手元を残す)
+        return _gasBatch_(base, token, false);      // DB読みOFFの端末だけ従来のGASバッチ
       })
       .then(function(v){ _inflight = null; return v; });
     return _inflight;
@@ -4962,10 +4963,15 @@
   function _dbSingle_(key){
     var t0 = Date.now();
     return _sbGetSc_('select=key,value&key=eq.' + encodeURIComponent(key)).then(function(r){
-      if (!r.ok) { _scStat_({ src:'gas', ms:Date.now()-t0, partial:true, fallback:r.reason + '(' + key + ')' }); return null; }
+      if (!r.ok) { _scStat_({ src:'gas', ms:Date.now()-t0, partial:true, fallback:r.reason + '(' + key + ')' }); return _SC_DB_FAIL; }
       if (!r.rows.length) return null;   // 一度も保存されていないキー=GASも空を返す。念のためGASへ
       var v = r.rows[0].value; return (v == null) ? '' : String(v);
-    }).catch(function(){ return null; });
+    }).catch(function(){ return _SC_DB_FAIL; });
+  }
+  // 🛡 v1.30.985: 「DBが読めなかった」の印と応答。呼び元はどれも res.ok を見て throw する=手元の値を残し、丸ごと保存もしない
+  var _SC_DB_FAIL = { dbFail:true };
+  function _scDbUnavailable_(key){
+    return new Response(JSON.stringify({ ok:false, key:key, error:'db-unavailable' }), { status:503, headers:{ 'Content-Type':'application/json' } });
   }
   // 🛡 v1.30.555: GAS向けGETの自動リトライ+HTML応答ガード(関所=ここ1箇所で読み取り全経路に効く)
   //   経緯: GASは混雑時に404/500やHTMLエラーページを散発的に返す(2026-08-03実測多数)。個別機能に
@@ -5231,12 +5237,12 @@
         var __kind = String((e && e.evKind) || '');
         var __st = window.__scReadStat;
         var __staleRead = !!(__st && __st.src === 'gas' && __st.fallback);
-        if(__kind === 'no-session' || __kind === 'auth' || __staleRead){
-          var __why = String(body.key) + ': GASへ落とさず止めた(' + (__kind || 'stale-read') + (__staleRead ? '・読み=' + __st.fallback : '') + ')';
+        if(true){   /* 🛡 v1.30.985: ログイン切れ・古い読みに限らず、DBへ書けない時はGASへ落とさない(入力は端末に残り、次に読めた時の同期で届く) */
+          var __why = String(body.key) + ': GASへ落とさず止めた(' + (__kind || (__staleRead ? 'stale-read' : 'db-fail')) + (__staleRead ? '・読み=' + __st.fallback : '') + ')';
           if(String(body.key) !== 'calendar_fallback_log'){
             try{ if(typeof noteDbFallback_==='function') noteDbFallback_('shared-write-blocked', __why); }catch(_){}
             if(Date.now() - __scDbFallbackAt > 600000){ __scDbFallbackAt = Date.now();
-              if(typeof showAutoSyncToast==='function') showAutoSyncToast((__kind==='no-session'||__kind==='auth') ? '🔐 ログインが切れています。右上の🔐から入り直してください(入力はこの端末に残っています)' : '⚠ DBから読めていないので、共有設定の保存を止めています(入力はこの端末に残っています)'); }
+              if(typeof showAutoSyncToast==='function') showAutoSyncToast((__kind==='no-session'||__kind==='auth') ? '🔐 ログインが切れています。右上の🔐から入り直してください(入力はこの端末に残っています)' : '⚠ データベースにつながらないので、保存を少し待っています(入力はこの端末に残っています)'); }
           }
           return new Response(JSON.stringify({ ok:false, key:body.key, blocked:true, conflict:true, error:'blocked-stale' }), { status:200, headers:{ 'Content-Type':'application/json' } });
         }
@@ -5296,14 +5302,16 @@
               if (vals && Object.prototype.hasOwnProperty.call(vals, key)) {
                 return new Response(JSON.stringify({ ok:true, value: vals[key], _fromBatch:true }), { status:200, headers:{ 'Content-Type':'application/json' } });
               }
+              if (_scOn_()) return _scDbUnavailable_(key);   // 🛡 v1.30.985: DBが読めない時はGASの古い写しを返さない
               return _gasGetWithRetry_(input, init); // バッチ未対応/キー無し→従来取得(リトライ関所経由・v1.30.555)
             });
           }
           // 📡 v1.30.714: バッチ外の単発キー(hatchusho_data/calendar_reports/calendar_backup_index/calendar_presence 等)もDBから1行読み
           if (_scOn_() && key && key.indexOf('__') !== 0) {
             return _dbSingle_(key).then(function(v){
+              if (v === _SC_DB_FAIL) return _scDbUnavailable_(key);   // 🛡 v1.30.985: 失敗はGASへ行かない(行なしだけ従来どおりGAS)
               if (v != null) return new Response(JSON.stringify({ ok:true, value: v, _fromDb:true }), { status:200, headers:{ 'Content-Type':'application/json' } });
-              return _gasGetWithRetry_(input, init);   // 行なし/失敗 → 従来のGAS単発
+              return _gasGetWithRetry_(input, init);   // 行なし → 従来のGAS単発
             });
           }
         }
@@ -28068,7 +28076,7 @@ function noteDbRead_(where, o){
         __dbTrip.until = Date.now() + DB_TRIP_MIN*60000;
         try{ noteDbFallback_('db-trip', __dbTrip.why); }catch(_){}
         try{ console.warn('[db-trip] 連続'+__dbTrip.fails+'回DBに振られた → '+DB_TRIP_MIN+'分 読みを見送る:', __dbTrip.why); }catch(_){}
-        if(typeof showAutoSyncToast==='function') showAutoSyncToast('🩺 データベースが不調です。'+DB_TRIP_MIN+'分ほど従来経路で動きます(保存はできます)');
+        if(typeof showAutoSyncToast==='function') showAutoSyncToast('🩺 データベースが不調です。つながるまで保存を少し待つことがあります(入力はこの端末に残ります)');
       }
       __dbTripSave_();
     }
@@ -28085,12 +28093,12 @@ function renderDbHealthBar_(){
   if(!tripped && !sharedDown){ if(el.style.display!=='none'){ el.style.display='none'; el.innerHTML=''; } return; }
   const mins = tripped ? Math.max(1, Math.ceil((__dbTrip.until - Date.now())/60000)) : 0;
   const msg = tripped
-    ? '🩺 データベースが不調のため、この端末は従来の経路で動いています（あと約'+mins+'分で自動的に戻します）'
+    ? '🩺 データベースが不調です。休みや担当などの保存は、つながるまで少し待つことがあります（入力はこの端末に残ります・約'+mins+'分後にもう一度試します）'
     : '🩺 データベースの不調が報告されています'+((sh&&sh.since)?'（'+escapeHtml(String(sh.since))+'〜）':'')+'。様子を見ています';   /* 自分の読みは成功している場合もあるので経路は断定しない */
   el.style.display='';
   el.innerHTML = '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:#fef3c7;border-bottom:1px solid #f59e0b;color:#78350f;font-size:12px;font-weight:700;padding:5px 10px">'
     + '<span style="flex:1 1 220px;min-width:0">'+msg+'</span>'
-    + '<span style="font-weight:400;font-size:11px;opacity:.9">予定の保存・閲覧はふだんどおりできます</span>'
+    + '<span style="font-weight:400;font-size:11px;opacity:.9">予定の閲覧はふだんどおりできます</span>'
     + (tripped ? '<button id="dbTripRetry" style="flex-shrink:0;border:1px solid #b45309;background:#fff;color:#92400e;border-radius:6px;font-size:11px;font-weight:700;padding:3px 10px;cursor:pointer">今すぐ試す</button>' : '')
     + '</div>';
   const b = el.querySelector('#dbTripRetry');
@@ -28121,7 +28129,7 @@ function __pickWriteFlag_(v){
 //   端末 localStorage 'bc_flag_sharedDbWrite' > flags.json > calendar_flags.sharedDbWrite(true/false/名前の配列)
 //   ⚠見積GAS ver99(読みのDB直読み)が入るまでONにしない。
 function sharedDbWriteOn_(){
-  if(dbTripped_()) return false;
+  /* 🛡 v1.30.985(12/18 巻き戻り): 不調でも予備の道(GAS=12/9で止まった古い写し)へ逃げない。逃げると古い中身を読み、それを丸ごと台帳へ書き戻して他人の入力が消える */ 
   try{ const o = localStorage.getItem('bc_flag_sharedDbWrite'); if(o==='1') return true; if(o==='0') return false; }catch(_){}
   if(__staticFlags){ const r = __pickWriteFlag_(__staticFlags.sharedDbWrite); if(r !== null) return r; }
   const r2 = __calFlags ? __pickWriteFlag_(__calFlags.sharedDbWrite) : null;
@@ -28165,7 +28173,7 @@ window.setLedgerDbReadLocal_ = function(on){ try{ if(on==null) localStorage.remo
 // 📡 共有設定(shared_config)のDB直読みスイッチ(v1.30.714・山田「今日の夜やろう」09-10)。既定off。優先=端末>flags.json>共有設定
 //   ⚠ calendar_flags 自体も共有設定なので、DBが落ちると「スイッチが読めない」→ 読み失敗は自動でGASバッチへ(fetch関所)+ flags.json(DBの外)で強制OFFできる
 function sharedDbReadOn_(){
-  if(dbTripped_()) return false;   /* 🩺 v1.30.717: 自前退避中は共有設定もGASで読む */
+  /* 🛡 v1.30.985(12/18 巻き戻り): 不調でも予備の道(GAS=12/9で止まった古い写し)へ逃げない。逃げると古い中身を読み、それを丸ごと台帳へ書き戻して他人の入力が消える */ 
   try{ const o = localStorage.getItem('bc_flag_sharedDbRead'); if(o==='1') return true; if(o==='0') return false; }catch(_){}
   if(__staticFlags){ const r = __pickWriteFlag_(__staticFlags.sharedDbRead); if(r !== null) return r; }
   const r2 = __calFlags ? __pickWriteFlag_(__calFlags.sharedDbRead) : null;
