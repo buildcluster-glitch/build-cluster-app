@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.986</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.987</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -5783,6 +5783,12 @@ const STORAGE_KEY = "buildcluster_schedule_v1";
 
 // ===== State =====
 window.__bootStage='状態読込';
+// 🔴 v1.30.987(12/19 山田「火曜のバースランドの予定きえてね？」): この2つは **必ず loadState() の呼び出しより上**に置く。
+//   v1.30.733 では下(restoreCloudPending_ のそば)に書いていたため、未送信が1件でもある端末を開き直すと
+//   「初期化前の参照」で読み戻しが毎回失敗し、未送信の予定が捨てられていた(9/15〜12/19)。
+const CLOUD_PENDING_MAX_AGE_MS = 24*3600*1000;
+const CLOUD_PENDING_NEW_MAX_AGE_MS = 7*24*3600*1000;   // 新しく作った予定だけは7日まで待つ(台帳に無い予定なので、他の人の編集を押し戻さない)
+let __cloudOpSeq = 0;
 let state = loadState();
 window.__bootStage='状態読込済';
 // ===== 🗃 IndexedDB移行(容量上限の実質撤廃) v1.30.396 =====
@@ -5968,8 +5974,7 @@ let activeSlot = null;             // 📍Excel風アクティブセル {kind:'s
 //     古い編集を今ごろ送ると、他の人の新しい編集を押し戻すため。捨てた分はconsoleに中身を残す。
 //   ⚠opId(操作の札)が無い旧データにはここで振る。直結(cal_upsert_event)は op_id で冪等を取るので、
 //     再送で同じ札を使い回せるよう、**積んだ時点の札を保存・復元する**必要がある。
-const CLOUD_PENDING_MAX_AGE_MS = 24*3600*1000;
-let __cloudOpSeq = 0;
+// (CLOUD_PENDING_MAX_AGE_MS / __cloudOpSeq は `let state = loadState()` の直前にある。ここへ戻さない)
 function newCloudOpId_(){
   try{ if(typeof crypto!=='undefined' && crypto.randomUUID) return 'op_'+crypto.randomUUID(); }catch(_){}
   return 'op_' + Date.now().toString(36) + '_' + (++__cloudOpSeq).toString(36) + Math.random().toString(36).slice(2,8);
@@ -5980,7 +5985,9 @@ function restoreCloudPending_(arr){
   arr.forEach(p=>{
     if(!p || !p.action) return;
     const t = Date.parse(p.ts||'') || 0;
-    if(t && (now - t) > CLOUD_PENDING_MAX_AGE_MS){ dropped.push(p); return; }
+    const made = Date.parse((p.data && p.data.createdAt) || '') || 0;
+    const isNew = p.action==='upsertEvent' && t && made && Math.abs(t - made) < 60000;   // 作った時の1回目の保存
+    if(t && (now - t) > (isNew ? CLOUD_PENDING_NEW_MAX_AGE_MS : CLOUD_PENDING_MAX_AGE_MS)){ dropped.push(p); return; }
     if(!p.opId) p.opId = newCloudOpId_();
     keep.push(p);
   });
@@ -5994,7 +6001,7 @@ function loadState(){
     if(raw){
       const s = JSON.parse(raw);
       return {
-        cloudPending: restoreCloudPending_(s.cloudPending),   // 📮 v1.30.733: 未送信の予定を失わない
+        cloudPending: (()=>{ try{ return restoreCloudPending_(s.cloudPending); }catch(e){ console.warn('[cloud] 未送信の読み戻しに失敗(そのまま残します):', e && e.message); return Array.isArray(s.cloudPending) ? s.cloudPending : []; } })(),   // 🛡 v1.30.987: ここで失敗しても手元の予定ごと空にしない   // 📮 v1.30.733: 未送信の予定を失わない
         events: s.events||[],
         leaves: s.leaves||[],
         checks: s.checks||[],
@@ -26769,6 +26776,8 @@ async function runCloudOpenSync(opts={}){
     if(__to) clearTimeout(__to);
     cloudSyncInFlight = false;
     __openSyncSettled = true;   // 📵 成否問わず関所を開ける(台帳同期が待っている)v1.30.532
+    // 📮 v1.30.987: 読み込み中に入れた予定は「あとで送る」印だけ付いて、この経路では誰も見ていなかった(次の60秒まで待ち)
+    if(cloudSyncRescheduleNeeded){ cloudSyncRescheduleNeeded = false; scheduleCloudSync(); }
   }
 }
 
