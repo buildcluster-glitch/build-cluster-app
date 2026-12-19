@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.985</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.986</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -4880,7 +4880,7 @@
   // ============================================================================
   var _dbCache = null, _dbNewest = '', _dbInflight = null;
   window.__scReadStat = null;                     // 直近の読み {src:'db'|'gas', n, total, ms, partial, fallback, at}
-  function _scOn_(){ try{ return (typeof sharedDbReadOn_==='function') && sharedDbReadOn_()===true; }catch(_){ return false; } }
+  function _scOn_(){ try{ return (typeof sharedDbReadOn_==='function') ? sharedDbReadOn_()===true : true; }catch(_){ return true; } }   // 🛡 v1.30.986: 起動直後で判定できない時も台帳(DB)側に倒す(GASの古い写しを読ませない)
   function _scStat_(o){
     window.__scReadStat = Object.assign({ at:new Date().toISOString() }, o);
     try{ if(typeof noteDbRead_==='function') noteDbRead_('共有設定', o); }catch(_){}
@@ -4953,7 +4953,7 @@
     _inflight = (_scOn_() ? _dbBatch_() : Promise.resolve(null))
       .then(function(vals){
         if (vals) { _cache = vals; _cacheAt = Date.now(); return _cache; }
-        if (_scOn_()) return null;                  // 🛡 v1.30.985: DB読みONで失敗 → GASへ行かない(呼び元は「読めなかった」扱い=手元を残す)
+        if (_scOn_()) { _scBatchFailAt = Date.now(); return null; }   // 🛡 v1.30.986: 読めなかった時刻を残す(直後の丸ごと保存を止める) / v1.30.985: DB読みONで失敗 → GASへ行かない(呼び元は「読めなかった」扱い=手元を残す)
         return _gasBatch_(base, token, false);      // DB読みOFFの端末だけ従来のGASバッチ
       })
       .then(function(v){ _inflight = null; return v; });
@@ -5214,6 +5214,79 @@
       }
     }catch(_){}
   }
+  // 🛡 v1.30.986(12/18 の再発止め): 台帳を**読めなかった直後の丸ごと保存**は、手元の古い中身で他人の入力を消す。
+  //   ⇒ 台帳を読み直し、「自分が今変えた分(at が新しい項目)」だけを重ねて書く。読めない/書けない間は bc_sc_hold に預かり、30秒ごとに同じやり方で届ける。
+  //   at の無い形は混ぜられないので台帳側を残し、本人に「もう一度操作を」と知らせる(黙って消さない)。
+  var _scBatchFailAt = 0, _SC_HOLD_KEY = 'bc_sc_hold', _SC_HOLD_SLACK = 2*60*1000, _scHoldBusy = false;
+  function _scHoldLoad_(){ try{ var o = JSON.parse(localStorage.getItem(_SC_HOLD_KEY)||'{}'); return _scIsObj_(o) ? o : {}; }catch(_){ return {}; } }
+  function _scHoldSave_(o){ try{ localStorage.setItem(_SC_HOLD_KEY, JSON.stringify(o)); }catch(_){} }
+  function _scHold_(key, value, actor){
+    var h = _scHoldLoad_(), old = h[key];
+    h[key] = { value: value, actor: actor, since: old ? old.since : Date.now() - _SC_HOLD_SLACK, id: Math.random().toString(36).slice(2) };
+    _scHoldSave_(h);
+  }
+  function _scAt_(e){
+    var v = _scIsObj_(e) ? (e.at || e.updatedAt || '') : (Array.isArray(e) ? '' : e);
+    var t = (typeof v === 'number') ? v : Date.parse(String(v || '')); return isNaN(t) ? 0 : t;
+  }
+  function _scMergeSince_(curStr, oursStr, since){   // 戻り {value, changed, unresolved}
+    var c, o; try{ c = JSON.parse(curStr); o = JSON.parse(oursStr); }catch(_){ return { value:curStr, changed:false, unresolved:true }; }
+    if (!_scIsObj_(c) || !_scIsObj_(o)) return { value:curStr, changed:false, unresolved:true };
+    var changed = false, unresolved = false;
+    var arr = function(ca, oa){   // id つきの並び: 新しい物だけ足す/差し替える
+      ca = Array.isArray(ca) ? ca.slice() : [];
+      oa.forEach(function(x){
+        if (!_scIsObj_(x) || !x.id || _scAt_(x) < since) return;
+        var i = ca.findIndex(function(y){ return y && y.id === x.id; });
+        if (i < 0) { ca.push(x); changed = true; }
+        else if (_scAt_(x) > _scAt_(ca[i])) { ca[i] = x; changed = true; }
+      });
+      return ca;
+    };
+    Object.keys(o).forEach(function(k){
+      if (k === 'updatedAt') return;
+      if (Array.isArray(o[k])) { c[k] = arr(c[k], o[k]); return; }
+      if (!_scIsObj_(o[k])) { if (JSON.stringify(o[k]) !== JSON.stringify(c[k])) unresolved = true; return; }
+      if (!_scIsObj_(c[k])) c[k] = {};
+      Object.keys(o[k]).forEach(function(id){
+        var x = o[k][id], y = c[k][id];
+        if (JSON.stringify(x) === JSON.stringify(y)) return;
+        if (Array.isArray(x)) { var before = JSON.stringify(y || []), m = arr(y, x); if (JSON.stringify(m) !== before) c[k][id] = m; return; }
+        var t = _scAt_(x); if (!t) { unresolved = true; return; }
+        if (t >= since && t > _scAt_(y)) { c[k][id] = x; changed = true; }
+      });
+    });
+    if (changed) c.updatedAt = new Date().toISOString();
+    return { value: changed ? JSON.stringify(c) : curStr, changed: changed, unresolved: unresolved };
+  }
+  // 台帳を読み直して重ねて書く。戻り 'ok' / 'unresolved'。読めない・書けない時は throw
+  function _scMergeWrite_(key, value, actor, since){
+    return _sbGetSc_('select=key,value&key=eq.' + encodeURIComponent(key)).then(function(r){
+      if (!r.ok || !r.rows.length) throw Object.assign(new Error(r.reason || '0件'), { evKind:(r.reason === 'no-session' || r.reason === 'auth') ? r.reason : 'read-fail' });
+      var m = _scMergeSince_(String(r.rows[0].value == null ? '' : r.rows[0].value), value, since);
+      if (!m.changed) return m.unresolved ? 'unresolved' : 'same';
+      return calRpc_('cal_save_shared_config', { p_op_id:'sc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8), p_key:key, p_value:m.value, p_actor:actor })
+        .then(function(){ return 'ok'; });   // 今変えた分は届いた(at の無い古い差は台帳側を残すだけ)
+    });
+  }
+  function _scHoldFlush_(){
+    if (_scHoldBusy) return; var h = _scHoldLoad_(), key = Object.keys(h)[0]; if (!key) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    var it = h[key]; _scHoldBusy = true;
+    var drop = function(){ var n = _scHoldLoad_(); if (n[key] && n[key].id === it.id) { delete n[key]; _scHoldSave_(n); } };
+    _scMergeWrite_(key, it.value, it.actor, it.since).then(function(res){
+      drop(); _cache = null;
+      if (res !== 'same') _scToast_(res === 'unresolved' ? '⚠ つながらない間の変更(' + key + ')は届けられませんでした。もう一度操作してください' : '✅ 待っていた保存(' + key + ')が届きました', true);
+      return true;
+    }).catch(function(){
+      if (Date.now() - it.since > 24*3600*1000) { drop(); _scToast_('⚠ つながらない間の変更(' + key + ')は24時間届けられませんでした。もう一度操作してください', true); }
+      else { var n = _scHoldLoad_(); if (n[key]) { var v = n[key]; delete n[key]; n[key] = v; _scHoldSave_(n); } }   // 1つが詰まっても他を止めない=後ろへ回す
+      return false;
+    }).then(function(ok){ _scHoldBusy = false; if (ok) setTimeout(_scHoldFlush_, 500); });
+  }
+  window.__scHoldFlush = _scHoldFlush_;
+  setInterval(_scHoldFlush_, 30*1000);
+  setTimeout(_scHoldFlush_, 12000);
   function _scPostDbFirst_(input, init){
     var body = null;
     try{ body = JSON.parse(String((init && init.body) || '')); }catch(_){}
@@ -5222,12 +5295,18 @@
     // ④op_id= この保存という「操作」に1つ。失敗してGASへ落ちる時は別経路なので使い回さない
     var opId = 'sc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
     var val = (typeof body.value === 'string') ? body.value : JSON.stringify(body.value == null ? '' : body.value);
-    return calRpc_('cal_save_shared_config', {
+    var __actor = String(body.actor || body.savedBy || 'calendar').slice(0, 60);
+    var __guard = GC_KEYS.indexOf(String(body.key)) >= 0 && (Date.now() - _scBatchFailAt) < 60000;   // 🛡 v1.30.986: 直前に台帳を読めていない
+    return (__guard
+      ? _scMergeWrite_(String(body.key), val, __actor, Date.now() - _SC_HOLD_SLACK).then(function(res){
+          if (res === 'unresolved') _scToast_('⚠ 台帳を読めなかったため、今の変更(' + body.key + ')は保存していません。もう一度操作してください', true);
+          return res; })
+      : calRpc_('cal_save_shared_config', {
       p_op_id: opId,
       p_key: String(body.key),
       p_value: val,
-      p_actor: String(body.actor || body.savedBy || 'calendar').slice(0, 60),
-    }).then(function(r){
+      p_actor: __actor,
+    })).then(function(r){
       return new Response(JSON.stringify({ ok:true, key:body.key, db:(r||'applied'), _dbWrite:true }),
         { status:200, headers:{ 'Content-Type':'application/json' } });
     }).catch(function(e){
@@ -5238,6 +5317,7 @@
         var __st = window.__scReadStat;
         var __staleRead = !!(__st && __st.src === 'gas' && __st.fallback);
         if(true){   /* 🛡 v1.30.985: ログイン切れ・古い読みに限らず、DBへ書けない時はGASへ落とさない(入力は端末に残り、次に読めた時の同期で届く) */
+          if(GC_KEYS.indexOf(String(body.key)) >= 0) _scHold_(String(body.key), val, __actor);   // 📦 v1.30.986: 預かって、つながったら今変えた分だけ届ける
           var __why = String(body.key) + ': GASへ落とさず止めた(' + (__kind || (__staleRead ? 'stale-read' : 'db-fail')) + (__staleRead ? '・読み=' + __st.fallback : '') + ')';
           if(String(body.key) !== 'calendar_fallback_log'){
             try{ if(typeof noteDbFallback_==='function') noteDbFallback_('shared-write-blocked', __why); }catch(_){}
@@ -28176,13 +28256,15 @@ function sharedDbReadOn_(){
   /* 🛡 v1.30.985(12/18 巻き戻り): 不調でも予備の道(GAS=12/9で止まった古い写し)へ逃げない。逃げると古い中身を読み、それを丸ごと台帳へ書き戻して他人の入力が消える */ 
   try{ const o = localStorage.getItem('bc_flag_sharedDbRead'); if(o==='1') return true; if(o==='0') return false; }catch(_){}
   if(__staticFlags){ const r = __pickWriteFlag_(__staticFlags.sharedDbRead); if(r !== null) return r; }
-  const r2 = __calFlags ? __pickWriteFlag_(__calFlags.sharedDbRead) : null;
-  return r2 === true;
+  /* 🛡 v1.30.986(12/18 11:40・17:35 の再発): calendar_flags.sharedDbRead は見ない=既定は台帳(DB)。
+     端末の控え(bc_calFlags_cache)に障害中の「GASを読む」が残った端末が、起動直後にGASの古い写しを読み、丸ごと台帳へ書き戻していた。
+     GASへ切り替える手段は flags.json の sharedDbRead:false だけ(⚠GASの写しが古いまま使うと同じ事故になる) */
+  return true;
 }
 function sharedDbReadSource_(){
   try{ const o = localStorage.getItem('bc_flag_sharedDbRead'); if(o==='1'||o==='0') return '端末'; }catch(_){}
   if(__staticFlags && __pickWriteFlag_(__staticFlags.sharedDbRead) !== null) return 'flags.json';
-  return '共有設定';
+  return '既定(台帳)';
 }
 window.setSharedDbReadLocal_ = function(on){ try{ if(on==null) localStorage.removeItem('bc_flag_sharedDbRead'); else localStorage.setItem('bc_flag_sharedDbRead', on?'1':'0'); }catch(_){}
   try{ if(typeof window.__scDbCacheReset==='function') window.__scDbCacheReset(); if(typeof window.__gcBatchInvalidate==='function') window.__gcBatchInvalidate(); }catch(_){}
