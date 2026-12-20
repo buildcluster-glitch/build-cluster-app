@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.987</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.988</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -13067,7 +13067,8 @@ const TAIKYO_SHIRYO_TTL_MS = 5 * 60 * 1000;
 const TAIKYO_SHIRYO_CACHE_KEY = "buildcluster_taikyo_shiryo_cache";
 function normShiryoKey_(bukken, room){
   // NFKC正規化で全角/半角(４０２=402)・ローマ数字等の表記ゆれを吸収(v1.30.80)
-  const nb = s => String(s||"").normalize("NFKC").replace(/\s|　/g,"");
+  //   v1.30.988: 大文字/小文字の違いも吸収(立会表「valienteⅡ」⇄ 台帳「ValienteⅡ」)。比べる時だけで、表示名は変えない
+  const nb = s => String(s||"").normalize("NFKC").replace(/\s|　/g,"").toLowerCase();
   return nb(bukken) + "|" + nb(room).replace(/号室|号|室/g,"");
 }
 function rebuildShiryoMap_(){
@@ -13158,7 +13159,7 @@ function dedupeTaikyoVirtuals_(virtuals){
 //   「物件名(正規化)+号室+日付」で1件に集約。確定>仮置き、時刻あり>なし を優先して残す。
 function dedupeTaikyoSlots_(virtuals){
   if(!virtuals || virtuals.length < 2) return virtuals || [];
-  const nbk = s => String(s||"").normalize("NFKC").replace(/\s|　/g,"");          // 物件名正規化
+  const nbk = s => String(s||"").normalize("NFKC").replace(/\s|　/g,"").toLowerCase();   // 物件名正規化(normShiryoKey_ と同じ揃え方)
   const nrm = s => nbk(s).replace(/号室|号|室/g,"");                              // 号室正規化
   const keyOf = v => normShiryoKey_(v._bukken, v._room) + "|" + (v.date||"");    // 物件+号室+日付
   const bdOf  = v => nbk(v._bukken) + "||" + (v.date||"");                       // 物件+日付(号室無視)
@@ -13192,7 +13193,8 @@ function dedupeTaikyoSlots_(virtuals){
 //   立会レコードに元請けが無いため、物件名で物件マスタを引いて JSB/みどり等を識別する。
 // 物件マスタ→元請けの索引(NFKC正規化済)。state.bukken が変わった時だけ再構築。
 // 描画1回で予定×物件の線形スキャン+正規化が大量に走り重かったため索引化(v1.30.46)
-function __motoukeNorm_(s){ return String(s||"").normalize("NFKC").replace(/\s|　/g,""); }
+// 🐞 v1.30.988(まどか「valienteⅡが山一扱いにならず山一立会数に入らない」): 立会表は小文字・台帳は大文字で合わなかった → 小文字にそろえて比べる
+function __motoukeNorm_(s){ return String(s||"").normalize("NFKC").replace(/\s|　/g,"").toLowerCase(); }
 let __motoukeIdx_ = { sig:null, exact:null, prefix:null, cache:null };
 function __ensureMotoukeIdx_(){
   const list = state.bukken || [];
