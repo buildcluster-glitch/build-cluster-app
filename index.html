@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.988</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.989</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -23376,10 +23376,12 @@ function openEventModal(ev, defaults){
 
   // staff selector (色ドット付き)
   const sSel = document.getElementById("ev-staff");
+  // 🛠 v1.30.989: 外注業者・✖失注も選べるように。⚠以前は選択肢に無く、外注業者/失注が担当の予定を✏️詳細で保存すると担当から外れていた
+  const __evPickList = STAFF.concat([VENDOR_WORKER, LOST_STAFF]);
   sSel.innerHTML = `<option value="">（未指定）</option>` +
-    STAFF.map(s=>{
+    __evPickList.map(s=>{
       const display = (typeof getStaffDisplayName === 'function') ? getStaffDisplayName(s) : s;
-      return `<option value="${s}" ${ev&&ev.staff===s?"selected":""} style="color:${STAFF_COLORS[s]};font-weight:600">● ${escapeHtml(display)}</option>`;
+      return `<option value="${s}" ${ev&&ev.staff===s?"selected":""} style="color:${STAFF_COLORS[s]};font-weight:600">● ${s===VENDOR_WORKER?'🛠':s===LOST_STAFF?'✖':''}${escapeHtml(display)}</option>`;
     }).join("");
   if(defaults && defaults.staff) sSel.value = defaults.staff;
   else if(!ev){
@@ -23415,16 +23417,21 @@ function openEventModal(ev, defaults){
   const initialChecked = new Set();
   if(ev?.staff) initialChecked.add(ev.staff);
   (ev?.participants || []).forEach(p => p && initialChecked.add(p));
-  if(!ev){
+  // 🐞 v1.30.989: かんたん追加→✏️詳細で、2人目以降の担当が引き継がれず消えていた(defaults.participants を誰も見ていなかった)
+  //   → 担当を渡された時はそれを使う(外した自分が勝手に戻らないように)。渡されない時は従来どおり自分
+  const __dfStaff = (!ev && defaults) ? [defaults.staff, ...(defaults.participants || [])].filter(Boolean) : [];
+  if(!ev && __dfStaff.length){
+    __dfStaff.forEach(p => initialChecked.add(p));
+  }else if(!ev){
     const me = getMyself();
     if(me && STAFF.includes(me)) initialChecked.add(me);
   }
-  partsWrap.innerHTML = STAFF.map(s=>{
+  partsWrap.innerHTML = __evPickList.map(s=>{
     const isChecked = initialChecked.has(s);
     const display = (typeof getStaffDisplayName === 'function') ? getStaffDisplayName(s) : s;
     return `<label class="${isChecked?"checked":""}" data-staff="${s}">
       <input type="checkbox" value="${s}" ${isChecked?"checked":""}>
-      <span class="p-dot" style="background:${STAFF_COLORS[s]}"></span>${escapeHtml(display)}
+      <span class="p-dot" style="background:${STAFF_COLORS[s]}"></span>${s===VENDOR_WORKER?'🛠':s===LOST_STAFF?'✖':''}${escapeHtml(display)}
     </label>`;
   }).join("");
   // リーダーUI更新: sSel.value が真実の値・空ならリーダーなし
@@ -25176,13 +25183,14 @@ function showQuickAddSheet_(defaults={}, editEv=null){
   bd.onclick = (e)=>{ if(e.target===bd) bd.remove(); };
   // 担当 複数選択(配列先頭=リーダー★)。クリックで追加/解除、再描画(v1.30.89)
   const staffBox = bd.querySelector('.qa-staff');
+  // 🛠 v1.30.989(山田「ここの担当に外注業者ほしい」): 担当の選び直し画面(v1.30.239)と同じ「外注業者」をここにも
   const paintStaff = ()=>{
-    staffBox.innerHTML = STAFF.map(s=>{
+    staffBox.innerHTML = STAFF.concat([VENDOR_WORKER]).map(s=>{
       const c = STAFF_COLORS[s] || '#9ca3af';
       const on = selStaff.includes(s);
       const leader = selStaff[0]===s;
       const style = on ? `background:${c};color:${textColorFor(c)}` : `background:${c}40`;
-      return `<button data-s="${escapeHtml(s)}" class="${on?'on':''}" style="${style}">${leader?'★':''}${escapeHtml(s)}</button>`;
+      return `<button data-s="${escapeHtml(s)}" class="${on?'on':''}" style="${style}">${leader?'★':''}${s===VENDOR_WORKER?'🛠':''}${escapeHtml(s)}</button>`;
     }).join('');
     staffBox.querySelectorAll('button').forEach(b=>{
       b.onclick = ()=>{ const s=b.dataset.s; const i=selStaff.indexOf(s); if(i>=0) selStaff.splice(i,1); else selStaff.push(s); paintStaff(); };
