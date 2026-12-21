@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.989</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.990</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -5501,6 +5501,79 @@ function tobanNagCheck_(){
     bar.querySelector('#tobanNagLater').onclick = close;
     bar.querySelector('#tobanNagDone').onclick = ()=>{ close(); setTobanDone_(wk, true).catch(()=>{}); if(typeof render==='function') render(); };
   }catch(_){}
+}
+// 📞 v1.30.990(山田「まどか休みで電話番が必要なときは前日17時に設定するようにアラート」「当番でも直行の人とかいるときある」)
+//   17時を過ぎたら「次に会社が開く日」を見て、まどかが休み＋電話番が未定なら、出勤している全員の画面に知らせを出す。
+//   ⚠出社扱いでも**直行の人は朝 事務所にいない**ので、名前に🚗直行を付けて後ろに並べる。
+const PHONE_DUTY_NONE = "不要";        // 「この日は電話番いらない」と決めた印(未定=空 とは別)
+const PHONE_NAG_HOUR = 17;
+function phoneDutyOffSet_(dStr){       // その日 休みの人(ヘッダーの電話番と同じ数え方)
+  return new Set((state.leaves||[]).filter(l=> l && !l.deleted && l.type!=='当番' && l.type!=='出社' && dStr>=l.start && dStr<=l.end).map(l=>l.staff));
+}
+function phoneDutyDirectSet_(dStr){    // その日 直行の人(予定・修繕・最終確認・立会)
+  const out = new Set();
+  const add = (cm, names)=>{ if(/直行/.test(String(cm||''))) names.forEach(n=>{ const k=normalizeStaffName(n); if(STAFF.includes(k)) out.add(k); }); };
+  try{ (state.events||[]).forEach(e=>{ if(e && e.date===dStr) add(e.commute, eventStaffList(e)); }); }catch(_){}
+  try{ (state.repairs||[]).forEach(x=>{ if(x && x.responseDate===dStr) add(x.commute, parseWorkers_(x.worker||'')); }); }catch(_){}
+  try{ (state.checks||[]).forEach(x=>{ if(x && x.checkDate===dStr) add(x.commute, parseWorkers_(x.staff||'')); }); }catch(_){}
+  try{ buildTaikyoVirtuals_().forEach(x=>{ if(x && x.date===dStr) add(x.commute, eventStaffList(x)); }); }catch(_){}
+  return out;
+}
+// 次に会社が開く日(日祝と、まどか以外も全員休みの日は飛ばす)の電話番の様子。いらない時は null
+function phoneDutyNext_(now){
+  const base = new Date(now||Date.now()); base.setHours(0,0,0,0);
+  for(let i=1;i<=14;i++){
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate()+i);
+    if(d.getDay()===0 || isHoliday(d)) continue;
+    const dStr = fmtDate(d), off = phoneDutyOffSet_(dStr);
+    const present = STAFF.filter(x=> x!=="まどか" && !off.has(x));
+    if(!present.length) continue;                    // 年末年始など全員休み
+    if(!off.has("まどか")) return null;              // まどかがいる=電話番はいらない
+    const direct = phoneDutyDirectSet_(dStr), cur = getPhoneDuty_(dStr);
+    const half = (state.leaves||[]).filter(l=> l && !l.deleted && l.staff==="まどか" && dStr>=l.start && dStr<=l.end).map(l=> (String(l.type).match(/\((AM|PM)\)/)||[])[1]).filter(Boolean)[0] || "";
+    return { date:dStr, label:`${i===1?'明日 ':''}${d.getMonth()+1}/${d.getDate()}(${'日月火水木金土'[d.getDay()]})`, half,
+             office: present.filter(x=>!direct.has(x)), direct: present.filter(x=>direct.has(x)), cur,
+             undecided: !cur || (cur!==PHONE_DUTY_NONE && off.has(cur)), curOff: !!cur && off.has(cur) };
+  }
+  return null;
+}
+function phoneDutyNagCheck_(now){
+  try{
+    const old = document.getElementById('phoneNag');
+    const t = new Date(now||Date.now());
+    const nx = t.getHours()>=PHONE_NAG_HOUR ? phoneDutyNext_(t) : null;
+    if(!nx || !nx.undecided){ if(old) old.remove(); return; }           // 誰かが決めたら、ほかの人の画面からも消える
+    if(!window.__phoneDutyFetchedAt) return;                            // 共有を読めていない時は出さない(決まっているのに催促しない)
+    const me = normalizeStaffName((typeof getMyself==='function' ? getMyself() : '') || '');
+    if(!me || !STAFF.includes(me) || phoneDutyOffSet_(fmtDate(t)).has(me)) return;   // 今日休みの人には出さない
+    const k = 'bc_phone_nag_'+nx.date;
+    try{ if(+(localStorage.getItem(k)||0) > t.getTime()) return; }catch(_){}
+    const sig = JSON.stringify(nx); if(old && old.dataset.sig===sig) return;
+    if(old) old.remove();
+    const disp = x => escapeHtml((typeof getStaffDisplayName==='function') ? getStaffDisplayName(x) : x);
+    const btn = (x, dir)=>{ const c=STAFF_COLORS[x]||'#e2e8f0'; return `<button type="button" data-pn="${escapeHtml(x)}" style="border:1px solid rgba(0,0,0,.15);background:${dir?'#f1f5f9':c};color:${dir?'#64748b':textColorFor(c)};font-weight:700;border-radius:999px;padding:8px 14px;cursor:pointer;font-size:13px">${disp(x)}${dir?' 🚗直行':''}</button>`; };
+    const bar = document.createElement('div'); bar.id='phoneNag'; bar.dataset.sig=sig;
+    bar.style.cssText='position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:902;background:#fef2f2;border:2px solid #dc2626;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.2);padding:12px 14px;max-width:min(460px,calc(100vw - 32px));width:100%;box-sizing:border-box';
+    bar.innerHTML = `<div style="font-weight:800;color:#b91c1c;font-size:14px">📞 ${escapeHtml(nx.label)}の電話番を決めてください</div>
+      <div style="font-size:12px;color:#7f1d1d;margin:4px 0 8px">まどかさんが${nx.half==='AM'?'午前休み':nx.half==='PM'?'午後休み':'お休み'}です。${nx.curOff?`前に決めた${disp(nx.cur)}さんも休みになっています。`:''}${nx.office.length?'':'<b>朝から事務所にいる人がいません(全員直行)。</b>'}押すと全員の画面に反映されます。</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${nx.office.map(x=>btn(x,false)).join('')}${nx.direct.map(x=>btn(x,true)).join('')}</div>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" id="phoneNagNone" style="border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:8px;padding:6px 12px;cursor:pointer">この日はいらない</button>
+      <button type="button" id="phoneNagLater" style="border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:8px;padding:6px 12px;cursor:pointer">あとで(30分後)</button></div>`;
+    document.body.appendChild(bar);
+    const pick = v=>{ bar.remove(); setPhoneDuty_(nx.date, v).catch(()=>{}); if(typeof showAutoSyncToast==='function') showAutoSyncToast(v===PHONE_DUTY_NONE?`📞 ${nx.label}は電話番なしにしました`:`📞 ${nx.label}の電話番: ${v}`); renderHeaderDuty_(); };
+    bar.querySelectorAll('[data-pn]').forEach(b=>{ b.onclick = ()=> pick(b.dataset.pn); });
+    bar.querySelector('#phoneNagNone').onclick = ()=> pick(PHONE_DUTY_NONE);
+    bar.querySelector('#phoneNagLater').onclick = ()=>{ try{ localStorage.setItem(k, String(Date.now()+30*60*1000)); }catch(_){} bar.remove(); };
+  }catch(e){ console.warn('[phone_duty] 前日の知らせに失敗:', e && e.message); }
+}
+// 1分ごと: 17時になった瞬間にも出せるように。出す前に共有を読み直す(もう誰かが決めていないか)
+let __phoneNagHdr = '';
+async function phoneDutyTick_(){
+  const t = new Date(); if(t.getHours()<PHONE_NAG_HOUR) return;
+  const nx = phoneDutyNext_(t), h = nx ? JSON.stringify(nx) : '';
+  if(h!==__phoneNagHdr){ __phoneNagHdr = h; renderHeaderDuty_(); }      // ヘッダーの「次の電話番」を出す/直す
+  if(nx && nx.undecided && !document.getElementById('phoneNag') && Date.now()-(window.__phoneDutyFetchedAt||0) > 90*1000) await fetchPhoneDuty_({silent:true});
+  phoneDutyNagCheck_();
 }
 const STAFF_COLORS = {
   "鈴木悠平":"#b6d7a8", // 緑 (指定 2026-05-31)
@@ -8803,6 +8876,7 @@ async function fetchPhoneDuty_(opts={}){
     const remote=(raw&&raw.duties&&typeof raw.duties==='object')?raw.duties:{};
     const merged=mergePhoneDutyMaps_(remote, local);
     savePhoneDuty_(merged);
+    window.__phoneDutyFetchedAt = Date.now();   // v1.30.990: 共有から読めた時刻
     if(opts.push && JSON.stringify(merged)!==JSON.stringify(remote)){ pushPhoneDutyMap_(merged).catch(()=>{}); }
     if(!opts.silent && typeof render==='function') render();
     return merged;
@@ -19100,7 +19174,17 @@ function renderHeaderDuty_(){
       + `<select id="phoneDutySel" class="phone-duty-sel" style="font-size:12px;padding:2px 6px;border-radius:6px;border:1.5px solid ${undecided?'#dc2626':'var(--border-strong)'};background:${undecided?'#fef2f2':'#fff'};font-weight:600;color:#0f172a">`
       + `<option value="">${undecided?'⚠未定':'未定'}</option>`
       + present.map(s=>`<option value="${escapeHtml(s)}" ${s===cur?'selected':''}>${escapeHtml(disp(s))}</option>`).join('')
+      + `<option value="${PHONE_DUTY_NONE}" ${cur===PHONE_DUTY_NONE?'selected':''}>いらない</option>`
       + `</select></span>`;
+  }
+  // 📞 v1.30.990: 17時からは「次に会社が開く日」の電話番もここで決められる(決めた後の確認・変更もここ)
+  const __pn = (new Date().getHours()>=PHONE_NAG_HOUR) ? phoneDutyNext_() : null;
+  if(__pn){
+    html += `<span class="hd-phone"><span class="hd-lbl" title="まどか休み→前日のうちに電話番を決める">📞${escapeHtml(__pn.label)}</span>`
+      + `<select id="phoneDutyNextSel" data-d="${__pn.date}" class="phone-duty-sel" style="font-size:12px;padding:2px 6px;border-radius:6px;border:1.5px solid ${__pn.undecided?'#dc2626':'var(--border-strong)'};background:${__pn.undecided?'#fef2f2':'#fff'};font-weight:600;color:#0f172a">`
+      + `<option value="">${__pn.undecided?'⚠未定':'未定'}</option>`
+      + __pn.office.concat(__pn.direct).map(s=>`<option value="${escapeHtml(s)}" ${s===__pn.cur?'selected':''}>${escapeHtml(disp(s))}${__pn.direct.includes(s)?' 🚗直行':''}</option>`).join('')
+      + `<option value="${PHONE_DUTY_NONE}" ${__pn.cur===PHONE_DUTY_NONE?'selected':''}>いらない</option></select></span>`;
   }
   // 🗑 次回の産廃回収(電話番の隣・v1.30.428)。回収日を過ぎた分は nextSanpai_ が返さない=自動で消える
   {
@@ -19140,6 +19224,8 @@ function renderHeaderDuty_(){
   if(thb){ thb.onclick = (e)=>{ e.stopPropagation(); openTobanHistory_(); }; }
   const ps = box.querySelector('#phoneDutySel');
   if(ps){ ps.onchange = ()=>{ if(typeof setPhoneDuty_==='function') setPhoneDuty_(todayStr, ps.value).catch(()=>{}); render(); }; }
+  const pns = box.querySelector('#phoneDutyNextSel');
+  if(pns){ pns.onchange = ()=>{ setPhoneDuty_(pns.dataset.d, pns.value).catch(()=>{}); phoneDutyNagCheck_(); render(); }; }
   const sb = box.querySelector('#sanpaiBtn');
   if(sb){ sb.onclick = (e)=>{ e.stopPropagation(); if(typeof openSanpaiPop_==='function') openSanpaiPop_(sb); }; }
 }
@@ -35321,6 +35407,7 @@ setTimeout(()=>afterOpenSync_(()=>{
     if(typeof fetchPhoneDuty_==='function'){
       fetchPhoneDuty_({silent:true, push:true}).catch(()=>{});
       setInterval(()=>fetchPhoneDuty_({silent:true}).catch(()=>{}), 5*60*1000);
+      setTimeout(()=>phoneDutyTick_().catch(()=>{}), 15*1000); setInterval(()=>phoneDutyTick_().catch(()=>{}), 60*1000);   // 📞 v1.30.990 前日17時の知らせ
     }
     // ✅ 当番完了(週次・全員共有)取得 v1.30.198
     if(typeof fetchTobanDone_==='function'){
