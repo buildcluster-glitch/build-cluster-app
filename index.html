@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.990</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.991</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -5415,11 +5415,13 @@ const TOBAN_ANCHOR_STAFF  = "大村将史";
 //   **ここに月曜日を1行足すだけ**でその週を飛ばせる(年末年始も同じことが起きるので都度追記する)。
 const TOBAN_SKIP_MONDAYS = [
   "2026-08-10",   // お盆休み(8/9〜16)
+  "2026-12-28",   // 年末年始(12/27〜1/4) v1.30.991: 1/4週=木村・1/11週=鈴木
 ];
 function mondayOf_(d){ const dt = (d instanceof Date) ? new Date(d) : new Date(String(d)); if(isNaN(dt)) return null; dt.setHours(0,0,0,0); const wd=(dt.getDay()+6)%7; dt.setDate(dt.getDate()-wd); return dt; }
 function tobanOfDate_(d){
   const m = mondayOf_(d), anchor = mondayOf_(TOBAN_ANCHOR_MONDAY);
   if(!m || !anchor) return "";
+  if(TOBAN_SKIP_MONDAYS.includes(fmtDate(m))) return "";   // v1.30.991 休みの週は当番なし(ヘッダーにも催促にも出さない)
   let weeks = Math.round((m - anchor)/(7*86400000));
   // 🏖 アンカーとこの週の間にある「休みの週」は進めない(その週の当番は休み明けへ持ち越す)
   const skipped = TOBAN_SKIP_MONDAYS.reduce((n, s)=>{
@@ -8152,13 +8154,29 @@ function saveCachedTaikyo_(records){
 //   ⚠朝の処理(8:26ごろ)が終わる前は判定しない(10時より前は見ない)。
 //   ⚠鳴らすのは1台につき1日1回。止めはしない(知らせるだけ)。
 const TAIKYO_STALE_H = 72;
+// 🏖 v1.30.991: 会社が全員休みの日はクラ助も休みなので、止まっている時間に数えない(12/28〜1/4に毎日誤って鳴るのを防ぐ)
+function companyAllOff_(dStr){
+  if(companyHolidayFor_(dStr)) return true;
+  const off = new Set((state.leaves||[]).filter(l=> l && !l.deleted && l.type!=='当番' && l.type!=='出社' && !/\((AM|PM)\)/.test(String(l.type||'')) && dStr>=l.start && dStr<=l.end).map(l=>l.staff));
+  return STAFF.every(x=>off.has(x));
+}
+function allOffHours_(from, to){       // from〜to のうち、全員休みの日に入っている時間数
+  let h = 0; const d = new Date(from); d.setHours(0,0,0,0);
+  for(let i=0; i<60 && d<to; i++){
+    const next = new Date(d); next.setDate(next.getDate()+1);
+    if(companyAllOff_(fmtDate(d))) h += (Math.min(next, to) - Math.max(d, from)) / 3600000;
+    d.setTime(next.getTime());
+  }
+  return h;
+}
 function checkTaikyoStale_(records, now){
   now = now || new Date();
   const ks = (records||[]).filter(r=>String(r && r.id || '').startsWith('tachiai_')).map(r=>Date.parse(r.updatedAt||'')).filter(t=>!isNaN(t));
   if(!ks.length){ window.__taikyoStale = { 判定:'できない(クラ助の分に更新日時が無い)' }; return null; }
   const newest = Math.max(...ks);
   const ageH = (now.getTime() - newest) / 3600000;
-  const stale = ageH >= TAIKYO_STALE_H && now.getHours() >= 10;
+  let offH = 0; try{ if(ageH >= TAIKYO_STALE_H) offH = allOffHours_(new Date(newest), now); }catch(_){}
+  const stale = (ageH - offH) >= TAIKYO_STALE_H && now.getHours() >= 10;
   const d = new Date(newest);
   const last = `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
   window.__taikyoStale = { 最終更新: last, 経過時間: Math.round(ageH)+'時間', 止まっている: stale };
@@ -16818,6 +16836,13 @@ document.getElementById("gas-save").onclick = async ()=>{
 
 // 各種日付表記を YYYY-MM-DD に正規化（GASからの色々な形式に対応）
 // 不明な形式は安全のため "" を返す（new Date()フォールバックで2001等になる事故防止）
+// 年なしの月日に、今日に一番近い年を補う(去年・今年・来年から選ぶ) v1.30.991
+function nearestYearForMd_(mo, dd, now){
+  const t = now || new Date(), y0 = t.getFullYear();
+  let best = y0, bd = Infinity;
+  for(const y of [y0, y0-1, y0+1]){ const diff = Math.abs(new Date(y, mo-1, dd) - t); if(diff < bd){ bd = diff; best = y; } }
+  return best;
+}
 function normalizeDate(d){
   if(!d && d!==0) return "";
   if(d instanceof Date) return isNaN(d) ? "" : fmtDate(d);
@@ -16843,28 +16868,20 @@ function normalizeDate(d){
     if(y<1970 || y>2100 || mo<1 || mo>12 || dd<1 || dd>31) return "";
     return `${y}-${pad(mo)}-${pad(dd)}`;
   }
-  // M/D or M.D (年なし) — 今年扱い。ただし6ヶ月以上過去なら来年扱い
+  // M/D or M.D (年なし) — 今日に一番近い年(v1.30.991)。
+  //   旧は「今年扱い・180日以上過去なら来年」=年が明けた瞬間に 12/26 が来年の12月になり「10日遅延」が「355日前倒し」に化けた
   m = s.match(/^(\d{1,2})[\/.](\d{1,2})$/);
   if(m){
     const mo=+m[1], dd=+m[2];
     if(mo<1 || mo>12 || dd<1 || dd>31) return "";
-    const today = new Date();
-    let y = today.getFullYear();
-    const candidate = new Date(y, mo-1, dd);
-    const daysDiff = (candidate - today) / (1000*60*60*24);
-    if(daysDiff < -180) y += 1;
-    return `${y}-${pad(mo)}-${pad(dd)}`;
+    return `${nearestYearForMd_(mo, dd)}-${pad(mo)}-${pad(dd)}`;
   }
   // M月D日 形式
   m = s.match(/^(\d{1,2})月(\d{1,2})日$/);
   if(m){
     const mo=+m[1], dd=+m[2];
     if(mo<1 || mo>12 || dd<1 || dd>31) return "";
-    let y = new Date().getFullYear();
-    const candidate = new Date(y, mo-1, dd);
-    const daysDiff = (candidate - new Date()) / (1000*60*60*24);
-    if(daysDiff < -180) y += 1;
-    return `${y}-${pad(mo)}-${pad(dd)}`;
+    return `${nearestYearForMd_(mo, dd)}-${pad(mo)}-${pad(dd)}`;
   }
   // それ以外は受け付けない (デバッグログだけ出す)
   // 🔇 v1.30.536: 「未定」「7/6迄」等の自由入力は仕様どおり素通し。毎同期数十行の警告は
