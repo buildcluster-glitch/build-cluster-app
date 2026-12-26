@@ -3163,7 +3163,7 @@
 <header class="app-header">
   <!-- 版番号: PCは非表示(📅v表示は邪魔・山田 v1.30.364)。📱スマホはタブ名が見えないのでヘッダー先頭に出す(v1.30.496)。
        ⚠ 版番号の記載はこの1箇所だけ。他(タブ名・バグ報告)は .app-title span を読む -->
-  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.991</span></div>
+  <div class="app-title" id="appVerChip"><span style="font-size:9px;color:#94a3b8;font-weight:400">v1.30.992</span></div>
   <!-- 📱 表示倍率(スマホのみ・v1.30.497): ピンチが効かない/ずれる時でも確実に拡大縮小できる手段 -->
   <div class="cal-zoom-mobile" id="calZoomMobile" title="カレンダーの表示倍率(タップで拡大・縮小／%をタップで100%に戻す)">
     <button type="button" data-zstep="-1">−</button><span id="calZoomLabel">100%</span><button type="button" data-zstep="1">＋</button>
@@ -11660,6 +11660,10 @@ const ALC_FULL_VIEW_EMAILS = ['yamada@build-cluster.co.jp','madoka@build-cluster
 function alcCanSeeAll_(){
   try{ const s=(typeof sbSession_==='function')?sbSession_():null; const em=String((s&&s.email)||'').trim().toLowerCase(); return !!em && ALC_FULL_VIEW_EMAILS.includes(em); }catch(_){ return false; }
 }
+// 🩺 v1.30.992(山田12/26「俺に体調きくのやめよう」「カレンダーの🚗の体調も消して」): 山田さんにだけ体調を聞かない。
+//   酒気・写真・記録は今までどおり。DBの health は空にできないので 'ok' のまま入れ、CSVでは「―」(聞いていない)と出す。
+const ALC_NO_HEALTH_STAFF = '山田裕貴', ALC_NO_HEALTH_FROM = '2026-12-26';
+function alcNoHealth_(staff, date){ return staff===ALC_NO_HEALTH_STAFF && String(date||'')>=ALC_NO_HEALTH_FROM; }
 function alcRenderModal_(){
   const bk=document.getElementById('alcModal'); if(!bk) return;
   // 📅 開始前は「いつから始まるか」を出す(練習で押すのはOK)
@@ -11689,11 +11693,11 @@ function alcRenderModal_(){
     const needPhotoAm = (localStorage.getItem('bc_alc_photo_required')!=='0');   // 📷 朝も夕も写真必須(既定on・'0'で解除)・v1.30.949 山田「帰りも写真必須にして」
     const btn=(when,label,done)=> done
       ? `<div style="flex:1;background:#dcfce7;border:1.5px solid #86efac;border-radius:12px;padding:14px 10px;text-align:center"><div style="font-size:14px;font-weight:800;color:#166534">${done.masked?'●':'✅'} ${label}済み</div><div style="font-size:11px;color:#15803d;margin-top:2px">${fmtT(done)} ・ ${escapeHtml(done.car||'')}</div></div>`
-      : `<button data-alc-when="${when}" style="flex:1;background:var(--accent);color:#fff;border:0;border-radius:12px;padding:16px 10px;font-size:15px;font-weight:800;cursor:pointer">🍺✕ 酒気なし・体調OK<div style="font-size:11px;font-weight:600;opacity:.9;margin-top:2px">${label}チェックを記録${(when==='am'&&needPhotoAm)?' <span style="color:#fecaca">📷写真必須</span>':''}</div></button>`;
+      : `<button data-alc-when="${when}" style="flex:1;background:var(--accent);color:#fff;border:0;border-radius:12px;padding:16px 10px;font-size:15px;font-weight:800;cursor:pointer">🍺✕ 酒気なし${alcNoHealth_(me,today)?'':'・体調OK'}<div style="font-size:11px;font-weight:600;opacity:.9;margin-top:2px">${label}チェックを記録${(when==='am'&&needPhotoAm)?' <span style="color:#fecaca">📷写真必須</span>':''}</div></button>`;
     self.innerHTML=`<div style="font-size:12px;color:var(--muted);margin-bottom:5px">🚙 車両: <b id="alc-mycar" style="color:var(--text);cursor:pointer;text-decoration:underline dotted" title="タップで今日の車を変更">${escapeHtml(alcCarOf_(me))}</b></div>
       <div style="display:flex;gap:8px">${btn('am','出発前(朝)',am)}${btn('pm','運転終了(夕)',pm)}</div>
       ${(am&&pm)?'':`<div style="margin-top:6px;display:flex;gap:6px;align-items:center;font-size:11px;color:var(--muted)">いつもと違う時は →
-        <button type="button" data-alc-bad="health" class="btn" style="font-size:11px;padding:4px 8px;background:#fff7ed;border-color:#fdba74;color:#9a3412">🤒 体調がわるい</button>
+        ${alcNoHealth_(me,today)?'':`<button type="button" data-alc-bad="health" class="btn" style="font-size:11px;padding:4px 8px;background:#fff7ed;border-color:#fdba74;color:#9a3412">🤒 体調がわるい</button>`}
         <button type="button" data-alc-bad="detected" class="btn" style="font-size:11px;padding:4px 8px;background:#fef2f2;border-color:#fca5a5;color:#b91c1c">⚠ 数値が出た</button></div>`}
       <div style="margin-top:6px;display:flex;gap:6px;align-items:center">
         <input id="alc-memo" type="text" placeholder="指示事項・特記(任意)" style="flex:1;min-width:0;box-sizing:border-box;font-size:12px;padding:6px 8px;border:1px solid var(--border-strong);border-radius:6px">
@@ -11859,7 +11863,7 @@ function alcExportCsv_(){
         : `非対面(スマートフォンから本人が検知器で測定し記録${e.photo?'・検知器表示の写真を添付':''})`;
       return [e.date, isNaN(d)?'':`${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`,
         e.staff, cp.label, cp.plate, e.when==='am'?'運転前':'運転後', how, '有', e.masked?'(非表示)':(e.result==='detected'?'有':'無'),
-        e.masked?'(非表示)':(e.health==='bad'?'不良':'良好'),
+        e.masked?'(非表示)':(e.health==='bad'?'不良':alcNoHealth_(e.staff,e.date)?'―':'良好'),
         e.staff, [e.memo||'', (e.detectedAt && e.result!=='detected') ? `※${(d=>isNaN(d)?String(e.detectedAt):`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`)(new Date(e.detectedAt))}に数値ありと記録→訂正` : ''].filter(Boolean).join(' / '), (e.photo===ALC_PHOTO_PENDING?'撮影済み(送信待ち)':(e.photo||'')),
         cf?cf.by:'', (cfd&&!isNaN(cfd))?`${cfd.getFullYear()}/${cfd.getMonth()+1}/${cfd.getDate()} ${String(cfd.getHours()).padStart(2,'0')}:${String(cfd.getMinutes()).padStart(2,'0')}`:''
       ].map(esc).join(',');
